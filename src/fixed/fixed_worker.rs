@@ -13,9 +13,9 @@ use qubit_executor::service::ExecutorServiceLifecycle;
 use super::fixed_thread_pool_inner::FixedThreadPoolInner;
 use super::fixed_thread_pool_state::FixedThreadPoolState;
 use super::fixed_worker_runtime::FixedWorkerRuntime;
-use crate::internal::contain_panic;
 use crate::PoolJob;
 use crate::ThreadPoolHooks;
+use crate::internal::contain_panic;
 
 /// Number of short queue probes before a fixed worker parks.
 const IDLE_SPIN_LIMIT: usize = 256;
@@ -214,12 +214,13 @@ fn worker_exited(inner: &FixedThreadPoolInner, _worker_index: usize) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
-    use std::sync::mpsc;
     use std::sync::Arc;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
     use std::time::Instant;
+
+    use qubit_atomic::Atomic;
 
     use super::super::fixed_thread_pool_inner::FixedThreadPoolInner;
     use super::FixedWorker;
@@ -263,8 +264,7 @@ mod tests {
         let inner = Arc::new(FixedThreadPoolInner::with_hooks(1, None, hooks));
         inner.reserve_worker_slot();
         let worker_inner = Arc::clone(&inner);
-        let worker =
-            thread::spawn(move || FixedWorker::run(worker_inner, FixedWorkerRuntime::new(0)));
+        let worker = thread::spawn(move || FixedWorker::run(worker_inner, FixedWorkerRuntime::new(0)));
 
         let first_job = PoolJob::new(
             Box::new(|| {}),
@@ -273,18 +273,12 @@ mod tests {
                 move || drop(capture)
             }),
         );
-        inner
-            .submit(first_job)
-            .expect("first job should be accepted");
+        inner.submit(first_job).expect("first job should be accepted");
 
         let (second_done_tx, second_done_rx) = mpsc::channel();
         inner
             .submit(PoolJob::new(
-                Box::new(move || {
-                    second_done_tx
-                        .send(())
-                        .expect("test should receive second job")
-                }),
+                Box::new(move || second_done_tx.send(()).expect("test should receive second job")),
                 Box::new(|| {}),
             ))
             .expect("second job should be accepted");

@@ -13,7 +13,8 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use qubit_atomic::{Atomic, RmwOrder};
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 use qubit_executor::CancelResult;
 use qubit_executor::TaskExecutionError;
 use qubit_executor::service::ExecutorService;
@@ -36,12 +37,8 @@ fn test_thread_pool_stop_cancels_queued_tasks() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
-            release_rx
-                .recv()
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx.send(()).expect("test should receive task start signal");
+            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -140,16 +137,11 @@ fn test_thread_pool_stop_does_not_report_ticket_cancellation_as_its_own() {
         Box::new(|| {}),
         Box::new(|| panic!("cancelled job must not run")),
         Box::new(move || {
-            cancel_started_tx
-                .send(())
-                .expect("cancellation should start");
-            release_cancel_rx
-                .recv()
-                .expect("cancellation should be released");
+            cancel_started_tx.send(()).expect("cancellation should start");
+            release_cancel_rx.recv().expect("cancellation should be released");
         }),
     );
-    pool.submit_job(job)
-        .expect("ticketed job should be accepted");
+    pool.submit_job(job).expect("ticketed job should be accepted");
     let (cancel_result_tx, cancel_result_rx) = mpsc::channel();
     std::thread::spawn(move || {
         cancel_result_tx
@@ -165,17 +157,13 @@ fn test_thread_pool_stop_does_not_report_ticket_cancellation_as_its_own() {
     assert_eq!(report.cancelled, 0);
     assert_eq!(report.running, 1);
 
-    release_cancel_tx
-        .send(())
-        .expect("cancellation should be released");
+    release_cancel_tx.send(()).expect("cancellation should be released");
     assert!(
         cancel_result_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("ticket cancellation should finish")
     );
-    release_worker_tx
-        .send(())
-        .expect("worker should be released");
+    release_worker_tx.send(()).expect("worker should be released");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
 }
 
@@ -202,12 +190,8 @@ fn test_thread_pool_cancel_before_start_reports_cancelled() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
-            release_rx
-                .recv()
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx.send(()).expect("test should receive task start signal");
+            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -249,17 +233,13 @@ fn test_thread_pool_stop_waits_for_inflight_accept_then_cancels() {
                 accept_started_tx
                     .send(())
                     .expect("test should receive accept start signal");
-                release_accept_rx
-                    .recv()
-                    .expect("test should release accept callback");
+                release_accept_rx.recv().expect("test should release accept callback");
             }),
             Box::new(move || {
                 submit_ran.store(true);
             }),
             Box::new(move || {
-                cancelled_tx
-                    .send(())
-                    .expect("test should receive cancellation signal");
+                cancelled_tx.send(()).expect("test should receive cancellation signal");
             }),
         ))
     });
@@ -270,9 +250,7 @@ fn test_thread_pool_stop_waits_for_inflight_accept_then_cancels() {
     let (stop_tx, stop_rx) = mpsc::channel();
     let stop_thread = std::thread::spawn(move || {
         let report = stop_pool.stop();
-        stop_tx
-            .send(report)
-            .expect("test should receive stop report");
+        stop_tx.send(report).expect("test should receive stop report");
     });
 
     assert!(
@@ -328,9 +306,7 @@ fn test_stop_cancels_spawned_worker_job_while_acceptance_is_inflight() {
                 ran_tx.send(()).expect("run callback should be observable");
             }),
             Box::new(move || {
-                cancelled_tx
-                    .send(())
-                    .expect("cancel callback should be observable");
+                cancelled_tx.send(()).expect("cancel callback should be observable");
             }),
         ))
     });
@@ -379,9 +355,7 @@ fn test_thread_pool_repeated_stop_does_not_recount_in_progress_cancellation() {
     let (release_running_tx, release_running_rx) = mpsc::channel();
     let running = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
+            started_tx.send(()).expect("test should receive task start signal");
             release_running_rx
                 .recv()
                 .map_err(|err| io::Error::other(err.to_string()))?;
@@ -398,9 +372,7 @@ fn test_thread_pool_repeated_stop_does_not_recount_in_progress_cancellation() {
             cancel_started_tx
                 .send(())
                 .expect("test should receive cancel start signal");
-            release_cancel_rx
-                .recv()
-                .expect("test should release cancel callback");
+            release_cancel_rx.recv().expect("test should release cancel callback");
         }),
     ))
     .expect("queued custom job should be accepted");

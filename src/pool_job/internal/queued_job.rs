@@ -66,9 +66,7 @@ impl QueuedJob {
 
     /// Locks the ownership state, recovering an already poisoned mutex.
     pub(crate) fn lock(&self) -> MutexGuard<'_, QueuedJobState> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Reserves cancellation during acceptance, returning `None` when the
@@ -84,10 +82,7 @@ impl QueuedJob {
     /// `Some(true)` when cancellation is reserved, `Some(false)` when the
     /// caller cannot reserve it while acceptance is active, and `None` when
     /// acceptance is no longer active.
-    pub(crate) fn reserve_acceptance_cancel(
-        &self,
-        caller: crate::internal::sync::ThreadId,
-    ) -> Option<bool> {
+    pub(crate) fn reserve_acceptance_cancel(&self, caller: crate::internal::sync::ThreadId) -> Option<bool> {
         let mut state = self.lock();
         if !matches!(*state, QueuedJobState::Accepting { .. }) {
             return None;
@@ -186,15 +181,15 @@ mod loom_tests {
     use qubit_atomic_loom::LoomAtomicUsize;
 
     use super::QueuedJob;
-    use crate::internal::sync;
     use crate::internal::PoolAccounting;
+    use crate::internal::sync;
+    use crate::pool_job::PoolJob;
+    use crate::pool_job::QueuedJobState;
     use crate::pool_job::acceptance_transition_active;
     use crate::pool_job::begin_acceptance;
     use crate::pool_job::cancellation_won;
     use crate::pool_job::publish_accepted_job;
     use crate::pool_job::reserve_accepting_cancel;
-    use crate::pool_job::PoolJob;
-    use crate::pool_job::QueuedJobState;
 
     // Each entry model explores up to 10,000 branches with at most five Loom
     // threads. There is no preemption or permutation cap; the bound still
@@ -307,9 +302,8 @@ mod loom_tests {
             let entry = LoomArc::new(prepared_entry());
             begin_acceptance(&mut entry.lock(), sync::current_thread_id());
             let ticket_entry = entry.clone();
-            let ticket = thread::spawn(move || {
-                ticket_entry.reserve_and_wait_for_acceptance_cancel(sync::current_thread_id())
-            });
+            let ticket =
+                thread::spawn(move || ticket_entry.reserve_and_wait_for_acceptance_cancel(sync::current_thread_id()));
             let producer_entry = entry.clone();
             let run_count = runs.clone();
             let cancel_count = cancels.clone();
@@ -341,9 +335,7 @@ mod loom_tests {
                 assert_eq!(cancels.load_seq_cst(), 1);
                 assert!(cancellation_won(&entry.lock()));
             } else {
-                let job = entry
-                    .take_queued()
-                    .expect("published job remains claimable");
+                let job = entry.take_queued().expect("published job remains claimable");
                 job.run();
                 assert_eq!(runs.load_seq_cst(), 1);
                 assert_eq!(cancels.load_seq_cst(), 0);
@@ -371,28 +363,12 @@ mod loom_tests {
                 Some(false)
             );
             let first_entry = entry.clone();
-            let first = thread::spawn(move || {
-                first_entry.reserve_acceptance_cancel(sync::current_thread_id())
-            });
+            let first = thread::spawn(move || first_entry.reserve_acceptance_cancel(sync::current_thread_id()));
             let second_entry = entry.clone();
-            let second = thread::spawn(move || {
-                second_entry.reserve_acceptance_cancel(sync::current_thread_id())
-            });
+            let second = thread::spawn(move || second_entry.reserve_acceptance_cancel(sync::current_thread_id()));
             let results = [first.join().unwrap(), second.join().unwrap()];
-            assert_eq!(
-                results
-                    .iter()
-                    .filter(|result| **result == Some(true))
-                    .count(),
-                1
-            );
-            assert_eq!(
-                results
-                    .iter()
-                    .filter(|result| **result == Some(false))
-                    .count(),
-                1
-            );
+            assert_eq!(results.iter().filter(|result| **result == Some(true)).count(), 1);
+            assert_eq!(results.iter().filter(|result| **result == Some(false)).count(), 1);
             crate::pool_job::reject_acceptance(&mut entry.lock());
             entry.changed.notify_all();
         });
@@ -489,11 +465,13 @@ mod loom_tests {
             assert!(accounting.try_reserve_bounded_slot());
             begin_acceptance(&mut entry.lock(), sync::current_thread_id());
             let ticket_entry = entry.clone();
-            assert!(thread::spawn(move || {
-                reserve_accepting_cancel(&mut ticket_entry.lock(), sync::current_thread_id())
-            })
-            .join()
-            .unwrap());
+            assert!(
+                thread::spawn(move || {
+                    reserve_accepting_cancel(&mut ticket_entry.lock(), sync::current_thread_id())
+                })
+                .join()
+                .unwrap()
+            );
             accounting.publish_accepted_job();
             let gate = LoomArc::new(CallbackGate {
                 state: sync::Mutex::new(CallbackState::default()),

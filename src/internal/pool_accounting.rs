@@ -7,10 +7,10 @@
 // =============================================================================
 //! Shared admission and task accounting for thread pools.
 
+use super::AdmissionGate;
 use super::pool_counter_snapshot::PoolCounterSnapshot;
 use super::sync::AtomicUsize;
 use super::sync::RmwOrder;
-use super::AdmissionGate;
 
 /// Admission, queue reservations, and task counters shared by both pool kinds.
 pub(crate) struct PoolAccounting {
@@ -159,9 +159,7 @@ impl PoolAccounting {
     pub(crate) fn begin_cancel_queued_job(&self) {
         let previous = self.queued_task_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "queued task counter underflow");
-        self.cancelling_task_count
-            .rmw(RmwOrder::Release)
-            .fetch_inc();
+        self.cancelling_task_count.rmw(RmwOrder::Release).fetch_inc();
     }
 
     /// Records a completed cancellation callback and releases its slot.

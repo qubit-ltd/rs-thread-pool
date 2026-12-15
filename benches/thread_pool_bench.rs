@@ -115,11 +115,7 @@ impl<P> IdleWakeupFixture<P> {
     /// A fixture ready to measure idle-worker wake-ups.
     fn new(pool: P, idle_worker_count: fn(&P) -> usize) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let fixture = Self {
-            pool,
-            sender,
-            receiver,
-        };
+        let fixture = Self { pool, sender, receiver };
         fixture.wait_for_idle_worker(idle_worker_count);
         fixture
     }
@@ -137,16 +133,10 @@ impl<P> IdleWakeupFixture<P> {
     /// # Returns
     ///
     /// The duration from submission until task completion.
-    fn round_trip(
-        &self,
-        submit: fn(&P, mpsc::Sender<()>),
-        idle_worker_count: fn(&P) -> usize,
-    ) -> Duration {
+    fn round_trip(&self, submit: fn(&P, mpsc::Sender<()>), idle_worker_count: fn(&P) -> usize) -> Duration {
         let started = std::time::Instant::now();
         submit(&self.pool, self.sender.clone());
-        self.receiver
-            .recv()
-            .expect("benchmark task should signal completion");
+        self.receiver.recv().expect("benchmark task should signal completion");
         let elapsed = started.elapsed();
         self.wait_for_idle_worker(idle_worker_count);
         elapsed
@@ -277,15 +267,11 @@ fn sparse_arrival_round_trip(pool: &ThreadPool, idle_workers: usize, samples: &m
     let (sender, receiver) = mpsc::channel();
     let started = Instant::now();
     pool.submit(move || {
-        sender
-            .send(())
-            .expect("benchmark should receive task completion");
+        sender.send(()).expect("benchmark should receive task completion");
         Ok::<(), Infallible>(())
     })
     .expect("pool should accept sparse arrival");
-    receiver
-        .recv()
-        .expect("sparse-arrival task should complete");
+    receiver.recv().expect("sparse-arrival task should complete");
     samples.push(started.elapsed());
 }
 
@@ -302,15 +288,11 @@ fn start_blocked_worker(pool: &ThreadPool) -> SyncSender<()> {
         started_sender
             .send(())
             .expect("benchmark should observe blocked worker");
-        release_receiver
-            .recv()
-            .expect("benchmark should release worker");
+        release_receiver.recv().expect("benchmark should release worker");
         Ok::<(), Infallible>(())
     })
     .expect("pool should accept worker blocker");
-    started_receiver
-        .recv()
-        .expect("worker blocker should start");
+    started_receiver.recv().expect("worker blocker should start");
     release_sender
 }
 
@@ -407,10 +389,7 @@ fn submit_external_cpu_batch(pool: &ExternalThreadPool, task_count: usize, inner
         })
     }
     drop(sender);
-    let sum = receiver
-        .into_iter()
-        .take(task_count)
-        .fold(0usize, usize::wrapping_add);
+    let sum = receiver.into_iter().take(task_count).fold(0usize, usize::wrapping_add);
     black_box(sum);
 }
 
@@ -471,11 +450,7 @@ fn run_fixed_cpu_batch_end_to_end(pool_size: usize, task_count: usize, inner_ite
 /// * `pool_size` - Number of workers created for the sample.
 /// * `task_count` - Number of tasks submitted in the sample.
 /// * `inner_iters` - Center CPU-work iteration count for each task.
-fn run_external_cpu_batch_through_drop_request(
-    pool_size: usize,
-    task_count: usize,
-    inner_iters: usize,
-) {
+fn run_external_cpu_batch_through_drop_request(pool_size: usize, task_count: usize, inner_iters: usize) {
     let pool = ExternalThreadPool::new(pool_size);
     submit_external_cpu_batch(&pool, task_count, inner_iters);
     pool.join();
@@ -492,11 +467,7 @@ fn run_external_cpu_batch_through_drop_request(
 /// * `pool_size` - Number of workers created for the sample.
 /// * `task_count` - Number of tasks submitted in the sample.
 /// * `inner_iters` - Center CPU-work iteration count for each task.
-fn run_rayon_cpu_batch_through_drop_request(
-    pool_size: usize,
-    task_count: usize,
-    inner_iters: usize,
-) {
+fn run_rayon_cpu_batch_through_drop_request(pool_size: usize, task_count: usize, inner_iters: usize) {
     let pool = ThreadPoolBuilder::new()
         .num_threads(pool_size)
         .build()
@@ -539,8 +510,7 @@ fn bench_thread_pool_idle_wakeup(c: &mut Criterion) {
         bencher.iter_custom(|iterations| {
             let mut elapsed = Duration::ZERO;
             for _ in 0..iterations {
-                elapsed +=
-                    dynamic.round_trip(submit_dynamic_idle_wakeup, dynamic_idle_worker_count);
+                elapsed += dynamic.round_trip(submit_dynamic_idle_wakeup, dynamic_idle_worker_count);
             }
             elapsed
         });
@@ -581,20 +551,17 @@ fn bench_thread_pool_sparse_multiworker(c: &mut Criterion) {
         wait_for_dynamic_idle_workers(&pool, worker_count);
         let mut samples = Vec::new();
         group.throughput(Throughput::Elements(1));
-        group.bench_function(
-            BenchmarkId::new("all_workers_idle", worker_count),
-            |bencher| {
-                bencher.iter_custom(|iterations| {
-                    let mut measured = Duration::ZERO;
-                    for _ in 0..iterations {
-                        let before = samples.len();
-                        sparse_arrival_round_trip(&pool, worker_count, &mut samples);
-                        measured += samples[before];
-                    }
-                    measured
-                });
-            },
-        );
+        group.bench_function(BenchmarkId::new("all_workers_idle", worker_count), |bencher| {
+            bencher.iter_custom(|iterations| {
+                let mut measured = Duration::ZERO;
+                for _ in 0..iterations {
+                    let before = samples.len();
+                    sparse_arrival_round_trip(&pool, worker_count, &mut samples);
+                    measured += samples[before];
+                }
+                measured
+            });
+        });
         report_latency_samples(&format!("sparse/workers={worker_count}"), &samples);
         pool.shutdown();
         wait_for_termination(&pool);
@@ -623,8 +590,7 @@ fn bench_thread_pool_ticket_cancellation(c: &mut Criterion) {
                 let mut tickets = Vec::with_capacity(queue_len);
                 for _ in 0..queue_len {
                     let (job, ticket) = make_ticketed_noop(&pool);
-                    pool.submit_job(job)
-                        .expect("ticketed job should be accepted");
+                    pool.submit_job(job).expect("ticketed job should be accepted");
                     tickets.push(ticket);
                 }
                 assert_eq!(pool.queued_count(), queue_len);
@@ -634,17 +600,13 @@ fn bench_thread_pool_ticket_cancellation(c: &mut Criterion) {
             let mut cancellations_per_pool = vec![0usize; replicas];
             group.throughput(Throughput::Elements(cancel_count as u64));
             group.bench_function(
-                BenchmarkId::new(
-                    format!("queue={queue_len}/cancel={cancel_percent}%"),
-                    "dynamic",
-                ),
+                BenchmarkId::new(format!("queue={queue_len}/cancel={cancel_percent}%"), "dynamic"),
                 |bencher| {
                     bencher.iter_custom(|iterations| {
                         let mut measured = Duration::ZERO;
                         for _ in 0..iterations {
                             for &flat_index in order.iter().take(cancel_count) {
-                                let (pool_index, ticket_index) =
-                                    (flat_index / queue_len, flat_index % queue_len);
+                                let (pool_index, ticket_index) = (flat_index / queue_len, flat_index % queue_len);
                                 let started = Instant::now();
                                 assert!(fixtures[pool_index].2[ticket_index].cancel_queued());
                                 cancellations_per_pool[pool_index] += 1;
@@ -653,8 +615,7 @@ fn bench_thread_pool_ticket_cancellation(c: &mut Criterion) {
                                 samples.push(elapsed);
                             }
                             for &flat_index in order.iter().take(cancel_count) {
-                                let (pool_index, ticket_index) =
-                                    (flat_index / queue_len, flat_index % queue_len);
+                                let (pool_index, ticket_index) = (flat_index / queue_len, flat_index % queue_len);
                                 let (job, ticket) = make_ticketed_noop(&fixtures[pool_index].0);
                                 fixtures[pool_index]
                                     .0
@@ -671,9 +632,7 @@ fn bench_thread_pool_ticket_cancellation(c: &mut Criterion) {
                 },
             );
             report_latency_samples(
-                &format!(
-                    "ticket_cancel/queue={queue_len}/ratio={cancel_percent}%/replicas={replicas}/seed=0x5eedcafe"
-                ),
+                &format!("ticket_cancel/queue={queue_len}/ratio={cancel_percent}%/replicas={replicas}/seed=0x5eedcafe"),
                 &samples,
             );
             for (pool_index, (pool, release_worker, _tickets)) in fixtures.into_iter().enumerate() {
@@ -698,9 +657,7 @@ fn bench_thread_pool_ticket_cancellation(c: &mut Criterion) {
 /// after each timed cancellation, restoring the queue to its exact depth.
 fn bench_thread_pool_ticket_cancellation_scale_positions(c: &mut Criterion) {
     let mut group = c.benchmark_group("thread_pool_ticket_cancellation_scale_position");
-    group
-        .sample_size(10)
-        .measurement_time(Duration::from_secs(2));
+    group.sample_size(10).measurement_time(Duration::from_secs(2));
     for queue_len in [16_384usize, 65_536] {
         for position in ["front", "middle", "back"] {
             let pool = ThreadPool::builder()
@@ -713,15 +670,10 @@ fn bench_thread_pool_ticket_cancellation_scale_positions(c: &mut Criterion) {
             let mut tickets = std::collections::VecDeque::with_capacity(queue_len);
             for _ in 0..queue_len {
                 let (job, ticket) = make_ticketed_noop(&pool);
-                pool.submit_job(job)
-                    .expect("scale ticket should be accepted");
+                pool.submit_job(job).expect("scale ticket should be accepted");
                 tickets.push_back(ticket);
             }
-            assert_eq!(
-                pool.queued_count(),
-                queue_len,
-                "actual pre-measurement queue depth"
-            );
+            assert_eq!(pool.queued_count(), queue_len, "actual pre-measurement queue depth");
             let mut samples = Vec::new();
             group.throughput(Throughput::Elements(1));
             group.bench_function(
@@ -746,14 +698,9 @@ fn bench_thread_pool_ticket_cancellation_scale_positions(c: &mut Criterion) {
                             samples.push(elapsed);
                             tickets.remove(index);
                             let (job, replacement) = make_ticketed_noop(&pool);
-                            pool.submit_job(job)
-                                .expect("replacement ticket should be accepted");
+                            pool.submit_job(job).expect("replacement ticket should be accepted");
                             tickets.push_back(replacement);
-                            assert_eq!(
-                                pool.queued_count(),
-                                queue_len,
-                                "replacement restores measured depth"
-                            );
+                            assert_eq!(pool.queued_count(), queue_len, "replacement restores measured depth");
                         }
                         measured
                     });
@@ -767,9 +714,7 @@ fn bench_thread_pool_ticket_cancellation_scale_positions(c: &mut Criterion) {
                 assert!(ticket.cancel_queued());
             }
             assert_eq!(pool.queued_count(), 0);
-            release_worker
-                .send(())
-                .expect("scale worker should be released");
+            release_worker.send(()).expect("scale worker should be released");
             pool.shutdown();
             wait_for_termination(&pool);
         }
@@ -857,27 +802,19 @@ fn report_terminal_instrumentation_overhead() {
         let terminal = if id % 2 == 0 { 1 } else { 2 };
         let started = Instant::now();
         record_race_terminal(&batch, id, terminal);
-        sender
-            .send(())
-            .expect("overhead sample receiver should be alive");
+        sender.send(()).expect("overhead sample receiver should be alive");
         let elapsed = started.elapsed();
         if terminal == 1 {
             run_samples.push(elapsed);
         } else {
             cancel_samples.push(elapsed);
         }
-        receiver
-            .try_recv()
-            .expect("terminal event should be available");
+        receiver.try_recv().expect("terminal event should be available");
     }
-    for (label, samples) in [
-        ("run", run_samples.as_slice()),
-        ("cancel", cancel_samples.as_slice()),
-    ] {
+    for (label, samples) in [("run", run_samples.as_slice()), ("cancel", cancel_samples.as_slice())] {
         let mut sorted = samples.to_vec();
         sorted.sort_unstable();
-        let percentile =
-            |percent: usize| sorted[(sorted.len() * percent).div_ceil(100).saturating_sub(1)];
+        let percentile = |percent: usize| sorted[(sorted.len() * percent).div_ceil(100).saturating_sub(1)];
         eprintln!(
             "TP008 terminal_instrumentation phase=standalone_calibration route={label} sample_count={} p50_ns={} p95_ns={} p99_ns={} included=batch_relative_clock_atomic_timestamp_status_cas_counter_channel_send",
             samples.len(),
@@ -912,27 +849,12 @@ fn bench_thread_pool_ticket_cancel_race(c: &mut Criterion) {
             "thread_pool_ticket_cancel_race"
         };
         let mut group = c.benchmark_group(group_name);
-        let cancel_targets: &[usize] = if is_gated {
-            &[10, 50, 100]
-        } else {
-            &[0, 10, 50, 100]
-        };
-        for workers in if is_gated {
-            vec![1usize]
-        } else {
-            vec![1usize, 4]
-        } {
+        let cancel_targets: &[usize] = if is_gated { &[10, 50, 100] } else { &[0, 10, 50, 100] };
+        for workers in if is_gated { vec![1usize] } else { vec![1usize, 4] } {
             for producers in [1usize, 4] {
                 for cancellers in [1usize, 2] {
                     for &cancel_percent in cancel_targets {
-                        let totals = race_case(
-                            &mut group,
-                            workers,
-                            producers,
-                            cancellers,
-                            cancel_percent,
-                            is_gated,
-                        );
+                        let totals = race_case(&mut group, workers, producers, cancellers, cancel_percent, is_gated);
                         if is_gated {
                             gated_totals_add(&mut gated_totals, totals);
                         } else {
@@ -980,12 +902,8 @@ fn race_case(
     let jobs = jobs_per_producer * producers;
     let target_count = jobs.saturating_mul(cancel_percent).div_ceil(100);
     let mut target_ids = vec![false; jobs];
-    let target_seed =
-        0x5eed_cafe_u64 ^ workers as u64 ^ ((producers as u64) << 8) ^ ((cancellers as u64) << 16);
-    for id in cancellation_order(jobs, target_seed)
-        .into_iter()
-        .take(target_count)
-    {
+    let target_seed = 0x5eed_cafe_u64 ^ workers as u64 ^ ((producers as u64) << 8) ^ ((cancellers as u64) << 16);
+    for id in cancellation_order(jobs, target_seed).into_iter().take(target_count) {
         target_ids[id] = true;
     }
     let target_ids = Arc::new(target_ids);
@@ -1066,9 +984,8 @@ fn race_case(
                                     pool.submit_job(job).expect("race task should be accepted");
                                     let submit_duration = submitted.elapsed();
                                     senders[id % cancellers].send(RaceTicket::Ticket(id, ticket)).unwrap();
-                                    batch.submit_call_ns[id].store_relaxed(
-                                        submit_duration.as_nanos().min(u64::MAX as u128) as u64,
-                                    );
+                                    batch.submit_call_ns[id]
+                                        .store_relaxed(submit_duration.as_nanos().min(u64::MAX as u128) as u64);
                                     batch.accepted.fetch_inc();
                                 }
                                 for sender in &senders {
@@ -1185,10 +1102,7 @@ fn race_case(
                             batch.cancel_attempts.load_relaxed(),
                             batch.duplicate_terminal.load_relaxed()
                         );
-                        assert_eq!(
-                            batch.cancel_true.load_relaxed(),
-                            batch.cancelled.load_relaxed()
-                        );
+                        assert_eq!(batch.cancel_true.load_relaxed(), batch.cancelled.load_relaxed());
                         assert_eq!(
                             batch.cancel_attempts.load_relaxed(),
                             batch.cancel_true.load_relaxed() + batch.cancel_false.load_relaxed()
@@ -1294,9 +1208,7 @@ fn bench_thread_pool_contended_submit_consume(c: &mut Criterion) {
                                     }),
                                     Box::new(|| {}),
                                 );
-                                producer_pool
-                                    .submit_job(job)
-                                    .expect("job should be accepted");
+                                producer_pool.submit_job(job).expect("job should be accepted");
                             }
                         }));
                     }
@@ -1316,10 +1228,7 @@ fn bench_thread_pool_contended_submit_consume(c: &mut Criterion) {
             elapsed
         });
     });
-    report_latency_samples(
-        "ticket_cancel/contended_submit_consume/producers=4/workers=4",
-        &samples,
-    );
+    report_latency_samples("ticket_cancel/contended_submit_consume/producers=4/workers=4", &samples);
     group.finish();
     pool.shutdown();
     wait_for_termination(&pool);
@@ -1340,29 +1249,23 @@ fn bench_thread_pool_steady_state(c: &mut Criterion) {
             .prestart_core_threads()
             .build()
             .expect("dynamic pool should be created");
-        group.bench_with_input(
-            BenchmarkId::new("dynamic", worker_count),
-            &worker_count,
-            |b, &_wc| b.iter(|| submit_dynamic_cpu_batch(&dynamic, task_count, inner_iters)),
-        );
+        group.bench_with_input(BenchmarkId::new("dynamic", worker_count), &worker_count, |b, &_wc| {
+            b.iter(|| submit_dynamic_cpu_batch(&dynamic, task_count, inner_iters))
+        });
         dynamic.shutdown();
         wait_for_termination(&dynamic);
 
         let fixed = FixedThreadPool::new(worker_count).expect("fixed pool should be created");
-        group.bench_with_input(
-            BenchmarkId::new("fixed", worker_count),
-            &worker_count,
-            |b, &_wc| b.iter(|| submit_fixed_cpu_batch(&fixed, task_count, inner_iters)),
-        );
+        group.bench_with_input(BenchmarkId::new("fixed", worker_count), &worker_count, |b, &_wc| {
+            b.iter(|| submit_fixed_cpu_batch(&fixed, task_count, inner_iters))
+        });
         fixed.shutdown();
         wait_for_termination(&fixed);
 
         let external = ExternalThreadPool::new(worker_count);
-        group.bench_with_input(
-            BenchmarkId::new("external", worker_count),
-            &worker_count,
-            |b, &_wc| b.iter(|| submit_external_cpu_batch(&external, task_count, inner_iters)),
-        );
+        group.bench_with_input(BenchmarkId::new("external", worker_count), &worker_count, |b, &_wc| {
+            b.iter(|| submit_external_cpu_batch(&external, task_count, inner_iters))
+        });
         external.join();
         drop(external);
 
@@ -1370,11 +1273,9 @@ fn bench_thread_pool_steady_state(c: &mut Criterion) {
             .num_threads(worker_count)
             .build()
             .expect("rayon pool should be created");
-        group.bench_with_input(
-            BenchmarkId::new("rayon", worker_count),
-            &worker_count,
-            |b, &_wc| b.iter(|| submit_rayon_cpu_batch(&rayon, task_count, inner_iters)),
-        );
+        group.bench_with_input(BenchmarkId::new("rayon", worker_count), &worker_count, |b, &_wc| {
+            b.iter(|| submit_rayon_cpu_batch(&rayon, task_count, inner_iters))
+        });
         drop(rayon);
     }
     group.finish();
@@ -1416,16 +1317,12 @@ fn bench_thread_pool_drop_request(c: &mut Criterion) {
         group.bench_with_input(
             BenchmarkId::new("external_drop_request", worker_count),
             &worker_count,
-            |b, &wc| {
-                b.iter(|| run_external_cpu_batch_through_drop_request(wc, task_count, inner_iters))
-            },
+            |b, &wc| b.iter(|| run_external_cpu_batch_through_drop_request(wc, task_count, inner_iters)),
         );
         group.bench_with_input(
             BenchmarkId::new("rayon_drop_request", worker_count),
             &worker_count,
-            |b, &wc| {
-                b.iter(|| run_rayon_cpu_batch_through_drop_request(wc, task_count, inner_iters))
-            },
+            |b, &wc| b.iter(|| run_rayon_cpu_batch_through_drop_request(wc, task_count, inner_iters)),
         );
     }
     group.finish();

@@ -22,11 +22,11 @@ use qubit_lock::ParkingLotMonitor;
 use self::internal::AcceptedSlotGuard;
 use self::internal::FixedSubmitGuard;
 use super::fixed_thread_pool_state::FixedThreadPoolState;
-use crate::internal::PoolAccounting;
 use crate::PoolJob;
 use crate::PoolJobSubmissionError;
 use crate::ThreadPoolHooks;
 use crate::ThreadPoolStats;
+use crate::internal::PoolAccounting;
 
 /// Shared state for a fixed-size thread pool.
 pub(crate) struct FixedThreadPoolInner {
@@ -68,11 +68,7 @@ impl FixedThreadPoolInner {
     ///
     /// A shared state object ready for worker startup.
     #[must_use]
-    pub(crate) fn with_hooks(
-        pool_size: usize,
-        queue_capacity: Option<usize>,
-        hooks: ThreadPoolHooks,
-    ) -> Self {
+    pub(crate) fn with_hooks(pool_size: usize, queue_capacity: Option<usize>, hooks: ThreadPoolHooks) -> Self {
         Self {
             pool_size,
             state: ParkingLotMonitor::new(FixedThreadPoolState::new()),
@@ -83,9 +79,7 @@ impl FixedThreadPoolInner {
             submit_waiter_count: Atomic::<usize>::new(0),
             idle_waiter_count: Atomic::<usize>::new(0),
             #[cfg(test)]
-            notification_control: std::sync::Arc::new(
-                crate::tests::notification_control::NotificationControl::new(),
-            ),
+            notification_control: std::sync::Arc::new(crate::tests::notification_control::NotificationControl::new()),
             global_queue: Injector::new(),
             hooks,
         }
@@ -259,11 +253,7 @@ impl FixedThreadPoolInner {
         if idle_workers == 0 {
             return;
         }
-        if self
-            .pending_worker_wakes
-            .try_fetch_inc_up_to(idle_workers)
-            .is_ok()
-        {
+        if self.pending_worker_wakes.try_fetch_inc_up_to(idle_workers).is_ok() {
             // Workers and lifecycle waiters share this monitor; a single wake
             // could select an older waiter whose predicate remains false.
             self.state.lock().notify_all();
@@ -452,8 +442,7 @@ impl FixedThreadPoolInner {
 
     /// Blocks until the pool is fully terminated.
     pub(crate) fn wait_for_termination(&self) {
-        self.state
-            .wait_until_ready(|state| self.is_terminated_locked(state));
+        self.state.wait_until_ready(|state| self.is_terminated_locked(state));
     }
 
     /// Waits for termination for at most `timeout`.
@@ -473,10 +462,11 @@ impl FixedThreadPoolInner {
             if remaining.is_zero() {
                 return self.is_terminated();
             }
-            match self.state.wait_until_ready_with_total_timeout(
-                remaining.min(Duration::from_secs(3600)),
-                |state| self.is_terminated_locked(state),
-            ) {
+            match self
+                .state
+                .wait_until_ready_with_total_timeout(remaining.min(Duration::from_secs(3600)), |state| {
+                    self.is_terminated_locked(state)
+                }) {
                 Ok(result) if result.is_ready() => return true,
                 Ok(_) => {}
                 Err(_) => return self.is_terminated(),
@@ -563,12 +553,8 @@ impl FixedThreadPoolInner {
                 self.begin_cancel_queued_job();
             }
             let counters = self.accounting.snapshot();
-            let cancelling_since_stop = counters
-                .cancelling_tasks
-                .saturating_sub(before_stop.cancelling_tasks);
-            let cancelled_since_stop = counters
-                .cancelled_tasks
-                .saturating_sub(before_stop.cancelled_tasks);
+            let cancelling_since_stop = counters.cancelling_tasks.saturating_sub(before_stop.cancelling_tasks);
+            let cancelled_since_stop = counters.cancelled_tasks.saturating_sub(before_stop.cancelled_tasks);
             let queued = if is_new_stop {
                 drained + cancelling_since_stop.saturating_sub(drained) + cancelled_since_stop
             } else {
@@ -642,8 +628,7 @@ impl FixedThreadPoolInner {
     /// `true` after shutdown and after all workers and jobs are gone.
     #[must_use]
     pub(crate) fn is_terminated(&self) -> bool {
-        self.state
-            .with_read(|state| self.is_terminated_locked(state))
+        self.state.with_read(|state| self.is_terminated_locked(state))
     }
 
     /// Checks termination against one locked state snapshot.
@@ -657,9 +642,7 @@ impl FixedThreadPoolInner {
     /// `true` when the pool is terminal.
     #[must_use]
     fn is_terminated_locked(&self, state: &FixedThreadPoolState) -> bool {
-        state.lifecycle != ExecutorServiceLifecycle::Running
-            && state.live_workers == 0
-            && self.accounting.is_idle()
+        state.lifecycle != ExecutorServiceLifecycle::Running && state.live_workers == 0 && self.accounting.is_idle()
     }
 
     /// Checks whether all accepted work has drained.
@@ -704,18 +687,19 @@ impl FixedThreadPoolInner {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
-    use qubit_atomic::RmwOrder;
-    use std::sync::mpsc;
     use std::sync::Arc;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
     use std::time::Instant;
 
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
+
     use super::super::fixed_worker::FixedWorker;
     use super::super::fixed_worker_runtime::FixedWorkerRuntime;
-    use super::internal::AcceptedSlotGuard;
     use super::FixedThreadPoolInner;
+    use super::internal::AcceptedSlotGuard;
     use crate::PoolJob;
     use crate::ThreadPoolHooks;
 
@@ -739,20 +723,13 @@ mod tests {
         }));
         assert!(result.is_err());
         assert_eq!(inner.queued_count(), 0);
-        assert!(
-            inner.reserve_queue_slot(),
-            "unwound transaction must release its slot"
-        );
+        assert!(inner.reserve_queue_slot(), "unwound transaction must release its slot");
         inner.release_queue_slot();
         inner.shutdown();
         assert!(inner.wait_for_termination_timeout(Duration::from_secs(2)));
     }
 
-    fn rejection_job(
-        accept_panics: bool,
-        panic_in_run: bool,
-        callbacks: Arc<Atomic<usize>>,
-    ) -> PoolJob {
+    fn rejection_job(accept_panics: bool, panic_in_run: bool, callbacks: Arc<Atomic<usize>>) -> PoolJob {
         PoolJob::with_accept(
             Box::new(move || {
                 if accept_panics {
@@ -783,13 +760,8 @@ mod tests {
         expected: crate::PoolJobSubmissionError,
     ) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.submit(job)));
-        assert!(
-            result.is_ok(),
-            "job destructor panic must not escape submit"
-        );
-        assert!(
-            matches!(result.expect("submit result should exist"), Err(error) if error == expected)
-        );
+        assert!(result.is_ok(), "job destructor panic must not escape submit");
+        assert!(matches!(result.expect("submit result should exist"), Err(error) if error == expected));
     }
 
     #[test]
@@ -800,9 +772,7 @@ mod tests {
         assert_rejected_job_is_discarded(
             &inner,
             rejection_job(false, true, Arc::clone(&callbacks)),
-            crate::PoolJobSubmissionError::Rejected(
-                qubit_executor::service::SubmissionError::Shutdown,
-            ),
+            crate::PoolJobSubmissionError::Rejected(qubit_executor::service::SubmissionError::Shutdown),
         );
         assert_eq!(callbacks.load_relaxed(), 0);
         assert!(inner.is_terminated());
@@ -816,9 +786,7 @@ mod tests {
         assert_rejected_job_is_discarded(
             &inner,
             rejection_job(false, false, Arc::clone(&callbacks)),
-            crate::PoolJobSubmissionError::Rejected(
-                qubit_executor::service::SubmissionError::Shutdown,
-            ),
+            crate::PoolJobSubmissionError::Rejected(qubit_executor::service::SubmissionError::Shutdown),
         );
         assert_eq!(callbacks.load_relaxed(), 0);
         assert!(inner.is_terminated());
@@ -834,9 +802,7 @@ mod tests {
         assert_rejected_job_is_discarded(
             &inner,
             rejection_job(false, true, Arc::clone(&callbacks)),
-            crate::PoolJobSubmissionError::Rejected(
-                qubit_executor::service::SubmissionError::Saturated,
-            ),
+            crate::PoolJobSubmissionError::Rejected(qubit_executor::service::SubmissionError::Saturated),
         );
         assert_eq!(callbacks.load_relaxed(), 0);
         inner.stop();
@@ -854,9 +820,7 @@ mod tests {
         assert_rejected_job_is_discarded(
             &inner,
             rejection_job(false, false, Arc::clone(&callbacks)),
-            crate::PoolJobSubmissionError::Rejected(
-                qubit_executor::service::SubmissionError::Saturated,
-            ),
+            crate::PoolJobSubmissionError::Rejected(qubit_executor::service::SubmissionError::Saturated),
         );
         assert_eq!(callbacks.load_relaxed(), 0);
         inner.stop();
@@ -998,20 +962,14 @@ mod tests {
     /// deterministically exercise step 3 without relying on timing.
     #[test]
     fn test_stop_reports_worker_side_cancel_after_stop_now() {
-        let inner = Arc::new(FixedThreadPoolInner::with_hooks(
-            1,
-            None,
-            ThreadPoolHooks::new(),
-        ));
+        let inner = Arc::new(FixedThreadPoolInner::with_hooks(1, None, ThreadPoolHooks::new()));
         let (cancelled_tx, cancelled_rx) = mpsc::channel();
 
         inner
             .submit(PoolJob::new(
                 Box::new(thread::yield_now),
                 Box::new(move || {
-                    cancelled_tx
-                        .send(())
-                        .expect("test should receive cancellation signal");
+                    cancelled_tx.send(()).expect("test should receive cancellation signal");
                 }),
             ))
             .expect("job should be accepted before stop");
@@ -1055,11 +1013,7 @@ mod tests {
 
     #[test]
     fn test_fixed_stop_waits_for_cancel_callback() {
-        let inner = Arc::new(FixedThreadPoolInner::with_hooks(
-            1,
-            None,
-            ThreadPoolHooks::new(),
-        ));
+        let inner = Arc::new(FixedThreadPoolInner::with_hooks(1, None, ThreadPoolHooks::new()));
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         inner
@@ -1067,9 +1021,7 @@ mod tests {
                 Box::new(|| panic!("cancelled job must not run")),
                 Box::new(move || {
                     entered_tx.send(()).expect("cancel callback should start");
-                    release_rx
-                        .recv()
-                        .expect("cancel callback should be released");
+                    release_rx.recv().expect("cancel callback should be released");
                 }),
             ))
             .expect("job should be accepted");
@@ -1085,9 +1037,7 @@ mod tests {
         let (idle_done_tx, idle_done_rx) = mpsc::channel();
         let idle_thread = thread::spawn(move || {
             idle_inner.wait_until_idle();
-            idle_done_tx
-                .send(())
-                .expect("idle wait result should be reported");
+            idle_done_tx.send(()).expect("idle wait result should be reported");
         });
         let termination_inner = Arc::clone(&inner);
         let (termination_done_tx, termination_done_rx) = mpsc::channel();
@@ -1097,21 +1047,13 @@ mod tests {
                 .send(())
                 .expect("termination wait result should be reported");
         });
-        assert!(idle_done_rx
-            .recv_timeout(Duration::from_millis(50))
-            .is_err());
-        assert!(termination_done_rx
-            .recv_timeout(Duration::from_millis(50))
-            .is_err());
+        assert!(idle_done_rx.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(termination_done_rx.recv_timeout(Duration::from_millis(50)).is_err());
         assert!(!inner.is_terminated());
 
-        release_tx
-            .send(())
-            .expect("cancel callback should be released");
+        release_tx.send(()).expect("cancel callback should be released");
         let report = stop_thread.join().expect("stop should finish");
-        idle_thread
-            .join()
-            .expect("idle wait should finish after cancellation");
+        idle_thread.join().expect("idle wait should finish after cancellation");
         termination_thread
             .join()
             .expect("termination wait should finish after cancellation");
@@ -1139,10 +1081,7 @@ mod tests {
             ))
         }));
 
-        assert!(
-            result.is_ok(),
-            "accept callback panic must not escape submit"
-        );
+        assert!(result.is_ok(), "accept callback panic must not escape submit");
         assert!(matches!(
             result.expect("submit result should exist"),
             Err(crate::PoolJobSubmissionError::AcceptancePanicked)
@@ -1157,11 +1096,7 @@ mod tests {
 
     #[test]
     fn test_fixed_worker_wake_with_older_termination_waiter() {
-        let inner = Arc::new(FixedThreadPoolInner::with_hooks(
-            2,
-            None,
-            ThreadPoolHooks::new(),
-        ));
+        let inner = Arc::new(FixedThreadPoolInner::with_hooks(2, None, ThreadPoolHooks::new()));
         let mut cleanup = FixedWakeCleanup::new(Arc::clone(&inner));
         let (registered_tx, registered_rx) = mpsc::channel();
         let (terminated_tx, terminated_rx) = mpsc::channel();
@@ -1185,9 +1120,7 @@ mod tests {
         let lock_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(lock_inner.state.lock());
-            lock_done_tx
-                .send(())
-                .expect("lock handshake should complete");
+            lock_done_tx.send(()).expect("lock handshake should complete");
         }));
         lock_done_rx
             .recv_timeout(Duration::from_secs(2))
@@ -1207,18 +1140,12 @@ mod tests {
         while inner.idle_worker_count.load() != 2 && Instant::now() < idle_deadline {
             thread::yield_now();
         }
-        assert_eq!(
-            inner.idle_worker_count.load(),
-            2,
-            "both workers should reach idle wait"
-        );
+        assert_eq!(inner.idle_worker_count.load(), 2, "both workers should reach idle wait");
         let (worker_lock_tx, worker_lock_rx) = mpsc::channel();
         let worker_lock_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(worker_lock_inner.state.lock());
-            worker_lock_tx
-                .send(())
-                .expect("worker lock handshake should complete");
+            worker_lock_tx.send(()).expect("worker lock handshake should complete");
         }));
         worker_lock_rx
             .recv_timeout(Duration::from_secs(2))
@@ -1320,9 +1247,7 @@ mod tests {
         let reparked_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(reparked_inner.state.lock());
-            reparked_tx
-                .send(())
-                .expect("repark handshake should complete");
+            reparked_tx.send(()).expect("repark handshake should complete");
         }));
         reparked_rx
             .recv_timeout(Duration::from_secs(2))

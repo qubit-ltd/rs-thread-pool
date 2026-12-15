@@ -45,10 +45,7 @@ impl AdmissionGate {
                 if current & CLOSED != 0 {
                     return None;
                 }
-                assert!(
-                    current & COUNT_MASK < COUNT_MASK,
-                    "admission count overflow"
-                );
+                assert!(current & COUNT_MASK < COUNT_MASK, "admission count overflow");
                 Some(current + 1)
             })
             .is_ok()

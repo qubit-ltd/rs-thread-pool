@@ -68,12 +68,8 @@ fn test_thread_pool_shutdown_drains_queued_tasks() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
-            release_rx
-                .recv()
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx.send(()).expect("test should receive task start signal");
+            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -87,9 +83,7 @@ fn test_thread_pool_shutdown_drains_queued_tasks() {
     release_tx
         .send(())
         .expect("blocking task should receive release signal");
-    first
-        .get()
-        .expect("first task should complete successfully");
+    first.get().expect("first task should complete successfully");
 
     assert!(matches!(rejected, Err(SubmissionError::Shutdown)));
     assert_eq!(second.get().expect("queued task should still run"), 42);
@@ -131,9 +125,7 @@ fn test_lazy_pool_accept_shutdown_still_runs_job() {
     ))
     .expect("in-flight job should be accepted");
     pool.wait_termination();
-    ran_rx
-        .recv_timeout(Duration::from_secs(1))
-        .expect("job should run");
+    ran_rx.recv_timeout(Duration::from_secs(1)).expect("job should run");
     assert!(cancel_rx.try_recv().is_err());
 }
 
@@ -165,9 +157,7 @@ fn test_lazy_pool_shutdown_during_acceptance_still_runs_job() {
         .expect("submitter should join")
         .expect("job should be accepted");
     pool.wait_termination();
-    ran_rx
-        .recv_timeout(Duration::from_secs(1))
-        .expect("job should run");
+    ran_rx.recv_timeout(Duration::from_secs(1)).expect("job should run");
     assert!(cancel_rx.try_recv().is_err());
 }
 
@@ -192,9 +182,7 @@ fn test_thread_pool_shutdown_returns_before_inflight_accept_then_drains() {
                 accept_started_tx
                     .send(())
                     .expect("test should receive accept start signal");
-                release_accept_rx
-                    .recv()
-                    .expect("test should release accept callback");
+                release_accept_rx.recv().expect("test should release accept callback");
             }),
             Box::new(move || {
                 submit_ran.store(true);
@@ -224,15 +212,10 @@ fn test_thread_pool_shutdown_returns_before_inflight_accept_then_drains() {
         .join()
         .expect("submit caller should not panic")
         .expect("in-flight submit should be accepted before shutdown drains");
-    shutdown_thread
-        .join()
-        .expect("shutdown caller should not panic");
+    shutdown_thread.join().expect("shutdown caller should not panic");
 
     pool.wait_termination();
-    assert!(
-        ran.load(),
-        "graceful shutdown should drain the accepted queued job",
-    );
+    assert!(ran.load(), "graceful shutdown should drain the accepted queued job",);
     assert!(pool.is_terminated());
 }
 
@@ -243,9 +226,7 @@ fn test_thread_pool_wait_termination_waits_for_custom_cancel_callback() {
     let (release_running_tx, release_running_rx) = mpsc::channel();
     let running = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
+            started_tx.send(()).expect("test should receive task start signal");
             release_running_rx
                 .recv()
                 .map_err(|err| io::Error::other(err.to_string()))?;
@@ -262,9 +243,7 @@ fn test_thread_pool_wait_termination_waits_for_custom_cancel_callback() {
             cancel_started_tx
                 .send(())
                 .expect("test should receive cancel start signal");
-            release_cancel_rx
-                .recv()
-                .expect("test should release cancel callback");
+            release_cancel_rx.recv().expect("test should release cancel callback");
         }),
     ))
     .expect("queued custom job should be accepted");
@@ -285,14 +264,10 @@ fn test_thread_pool_wait_termination_waits_for_custom_cancel_callback() {
     let wait_pool = Arc::clone(&pool);
     let wait_thread = std::thread::spawn(move || {
         wait_pool.wait_termination();
-        terminated_tx
-            .send(())
-            .expect("test should receive termination signal");
+        terminated_tx.send(()).expect("test should receive termination signal");
     });
 
-    let terminated_before_cancel_completed = terminated_rx
-        .recv_timeout(Duration::from_millis(50))
-        .is_ok();
+    let terminated_before_cancel_completed = terminated_rx.recv_timeout(Duration::from_millis(50)).is_ok();
     release_cancel_tx
         .send(())
         .expect("cancel callback should receive release signal");
@@ -326,9 +301,7 @@ fn test_ticket_cancellation_keeps_join_and_shutdown_busy_until_callback_returns(
         Box::new(|| {}),
     ))
     .expect("blocker accepted");
-    started_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("worker starts");
+    started_rx.recv_timeout(Duration::from_secs(2)).expect("worker starts");
     let (cancelling_tx, cancelling_rx) = mpsc::channel();
     let (release_cancel_tx, release_cancel_rx) = mpsc::channel();
     let (job, ticket) = pool.prepare_cancellable_job(
@@ -342,16 +315,15 @@ fn test_ticket_cancellation_keeps_join_and_shutdown_busy_until_callback_returns(
     pool.submit_job(job).expect("job accepted");
     let (cancelled_tx, cancelled_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        cancelled_tx
-            .send(ticket.cancel_queued())
-            .expect("cancellation result");
+        cancelled_tx.send(ticket.cancel_queued()).expect("cancellation result");
     });
     cancelling_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("cancellation starts");
     release_worker_tx.send(()).expect("release worker");
     pool.shutdown();
-    // Remove the running worker as an alternative reason for either wait to block.
+    // Remove the running worker as an alternative reason for either wait to
+    // block.
     super::mod_tests::wait_until(|| pool.live_worker_count() == 0);
     assert_eq!(pool.stats().running_tasks, 0);
     assert_eq!(pool.stats().completed_tasks, 1);
@@ -384,9 +356,7 @@ fn test_ticket_cancellation_keeps_join_and_shutdown_busy_until_callback_returns(
             .recv_timeout(Duration::from_secs(2))
             .expect("cancellation finishes")
     );
-    joined_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("join finishes");
+    joined_rx.recv_timeout(Duration::from_secs(2)).expect("join finishes");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
     assert_eq!(pool.stats().cancelled_tasks, 1);
     assert_eq!(pool.stats().completed_tasks, 1);

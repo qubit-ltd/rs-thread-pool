@@ -34,11 +34,7 @@ impl<'a> ReservedWorker<'a> {
     /// * `inner` - Pool that owns the worker.
     /// * `state` - Locked state containing the reserved worker count.
     /// * `index` - Stable worker index assigned to the new worker.
-    pub(crate) fn new(
-        inner: &'a ThreadPoolInner,
-        state: &'a mut ThreadPoolState,
-        index: usize,
-    ) -> Self {
+    pub(crate) fn new(inner: &'a ThreadPoolInner, state: &'a mut ThreadPoolState, index: usize) -> Self {
         Self {
             inner,
             state,
@@ -50,10 +46,7 @@ impl<'a> ReservedWorker<'a> {
     /// Publishes the spawned worker in the atomic count and commits its state
     /// reservation.
     pub(crate) fn commit_spawn(&mut self) {
-        self.inner
-            .live_worker_count
-            .rmw(RmwOrder::Release)
-            .fetch_inc();
+        self.inner.live_worker_count.rmw(RmwOrder::Release).fetch_inc();
         self.committed = true;
     }
 }

@@ -199,9 +199,7 @@ fn test_thread_pool_recoverable_submit_races_shutdown() {
                 assert_eq!(1, drops.load_seq_cst());
             }
             Ok(handle) => {
-                handle
-                    .get()
-                    .expect("accepted task should finish during shutdown");
+                handle.get().expect("accepted task should finish during shutdown");
                 assert_eq!(1, executions.load_seq_cst());
                 assert_eq!(1, drops.load_seq_cst());
             }
@@ -241,10 +239,7 @@ fn test_thread_pool_submit_callable_returns_value() {
         .submit_callable(ok_usize_task as fn() -> Result<usize, io::Error>)
         .expect("thread pool should accept callable");
 
-    assert_eq!(
-        handle.get().expect("callable should complete successfully"),
-        42,
-    );
+    assert_eq!(handle.get().expect("callable should complete successfully"), 42,);
     pool.shutdown();
     pool.wait_termination();
 }
@@ -256,9 +251,7 @@ fn test_thread_pool_submit_custom_job_runs_job() {
 
     pool.submit_job(PoolJob::new(
         Box::new(move || {
-            done_tx
-                .send("run")
-                .expect("test should receive custom job completion");
+            done_tx.send("run").expect("test should receive custom job completion");
         }),
         Box::new(|| panic!("custom job should not be cancelled")),
     ))
@@ -281,12 +274,8 @@ fn test_thread_pool_submit_custom_job_accepts_and_cancels_queued_job() {
     let (release_tx, release_rx) = mpsc::channel();
     let running = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
-            release_rx
-                .recv()
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx.send(()).expect("test should receive task start signal");
+            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("running task should be accepted");
@@ -296,9 +285,7 @@ fn test_thread_pool_submit_custom_job_accepts_and_cancels_queued_job() {
 
     pool.submit_job(PoolJob::with_accept(
         Box::new(move || {
-            accepted_tx
-                .send(())
-                .expect("test should receive custom job acceptance");
+            accepted_tx.send(()).expect("test should receive custom job acceptance");
         }),
         Box::new(|| panic!("queued custom job should not run")),
         Box::new(move || {
@@ -332,10 +319,7 @@ fn test_thread_pool_submit_wakes_prestarted_idle_worker() {
         .build()
         .expect("thread pool should be created");
 
-    assert!(
-        pool.prestart_core_thread()
-            .expect("core worker should prestart")
-    );
+    assert!(pool.prestart_core_thread().expect("core worker should prestart"));
     super::mod_tests::wait_until(|| pool.stats().idle_workers == 1);
     let handle = pool
         .submit_callable(ok_usize_task as fn() -> Result<usize, io::Error>)
@@ -358,12 +342,8 @@ fn test_thread_pool_bounded_submit_queues_when_worker_busy() {
     let (release_tx, release_rx) = mpsc::channel();
     let running = pool
         .submit_tracked(move || {
-            started_tx
-                .send(())
-                .expect("test should receive task start signal");
-            release_rx
-                .recv()
-                .map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx.send(()).expect("test should receive task start signal");
+            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("running task should be accepted");
@@ -450,15 +430,12 @@ fn test_thread_pool_core_size_update_grows_next_submission() {
     let first = pool
         .submit_callable(move || {
             started_tx.send(()).expect("start signal should send");
-            release_rx
-                .recv()
-                .map_err(|error| io::Error::other(error.to_string()))?;
+            release_rx.recv().map_err(|error| io::Error::other(error.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first job should be accepted");
     wait_started(started_rx);
-    pool.set_core_pool_size(2)
-        .expect("core increase should succeed");
+    pool.set_core_pool_size(2).expect("core increase should succeed");
     let second = pool
         .submit_callable(|| Ok::<(), io::Error>(()))
         .expect("second job should be accepted");
@@ -489,8 +466,7 @@ fn test_concurrent_core_size_updates_keep_values_within_bounds() {
             scope.spawn(move || {
                 for _ in 0..5_000 {
                     start.wait();
-                    pool.set_core_pool_size(core_pool_size)
-                        .expect("valid core size");
+                    pool.set_core_pool_size(core_pool_size).expect("valid core size");
                     done.wait();
                 }
             });
@@ -525,9 +501,7 @@ fn test_thread_pool_blocked_accept_does_not_hold_state_lock() {
                 accept_started_tx
                     .send(())
                     .expect("test should receive accept start signal");
-                release_accept_rx
-                    .recv()
-                    .expect("test should release accept callback");
+                release_accept_rx.recv().expect("test should release accept callback");
             }),
             Box::new(|| {}),
             Box::new(|| panic!("accepted job should run after accept is released")),
@@ -577,9 +551,7 @@ fn test_thread_pool_direct_accept_can_reenter_pool_without_deadlock() {
             Box::new(|| {}),
             Box::new(|| {}),
         ));
-        result_tx
-            .send(result)
-            .expect("test should receive submit result");
+        result_tx.send(result).expect("test should receive submit result");
     });
 
     result_rx
@@ -625,8 +597,7 @@ fn test_lazy_pool_acceptance_runs_on_submitter_thread() {
     let submitter_thread = std::thread::current().id();
     pool.submit_job(PoolJob::with_accept(
         Box::new(move || {
-            *callback_thread.lock().expect("acceptance thread lock") =
-                Some(std::thread::current().id());
+            *callback_thread.lock().expect("acceptance thread lock") = Some(std::thread::current().id());
         }),
         Box::new(|| {}),
         Box::new(|| panic!("accepted job should not be cancelled")),
@@ -688,9 +659,7 @@ fn block_ticket_worker(pool: &ThreadPool) -> mpsc::Sender<()> {
         Box::new(|| {}),
     ))
     .expect("blocker accepted");
-    started_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("worker starts");
+    started_rx.recv_timeout(Duration::from_secs(2)).expect("worker starts");
     release_tx
 }
 
@@ -710,10 +679,7 @@ fn test_ticket_cancel_releases_capture_capacity_and_preserves_fifo() {
         Box::new(move || drop(probe)),
         Box::new(move || cancel_tx.send(()).expect("cancellation observed")),
     );
-    assert!(
-        !ticket.cancel_queued(),
-        "unaccepted jobs cannot be cancelled"
-    );
+    assert!(!ticket.cancel_queued(), "unaccepted jobs cannot be cancelled");
     pool.submit_job(job).expect("ticket job accepted");
     assert!(matches!(
         pool.submit_job(PoolJob::new(Box::new(|| {}), Box::new(|| {}))),
@@ -722,12 +688,8 @@ fn test_ticket_cancel_releases_capture_capacity_and_preserves_fifo() {
         ))
     ));
     assert!(ticket.cancel_queued());
-    drop_rx
-        .try_recv()
-        .expect("capture dropped before cancellation returns");
-    cancel_rx
-        .try_recv()
-        .expect("callback ran before cancellation returns");
+    drop_rx.try_recv().expect("capture dropped before cancellation returns");
+    cancel_rx.try_recv().expect("callback ran before cancellation returns");
     assert!(!ticket.cancel_queued());
     assert_eq!(pool.stats().queued_tasks, 0);
     assert_eq!(pool.stats().cancelled_tasks, 1);
@@ -925,9 +887,7 @@ fn test_ticket_cancel_races_worker_claim_and_stop_once() {
             let (cancel_result_tx, cancel_result_rx) = mpsc::channel();
             std::thread::spawn(move || {
                 cancel_barrier.wait();
-                cancel_result_tx
-                    .send(ticket.cancel_queued())
-                    .expect("cancel result");
+                cancel_result_tx.send(ticket.cancel_queued()).expect("cancel result");
             });
             let action_barrier = Arc::clone(&barrier);
             let action_pool = Arc::clone(&pool);
@@ -962,10 +922,7 @@ fn test_ticket_cancel_races_worker_claim_and_stop_once() {
             let stats = pool.stats();
             assert_eq!(stats.queued_tasks, 0);
             assert_eq!(stats.running_tasks, 0);
-            assert_eq!(
-                stats.completed_tasks + stats.cancelled_tasks,
-                stats.submitted_tasks
-            );
+            assert_eq!(stats.completed_tasks + stats.cancelled_tasks, stats.submitted_tasks);
         }
     }
 }
@@ -1005,12 +962,8 @@ fn test_ticket_stop_claim_wins_before_ticket_cancellation() {
         Box::new(|| {}),
         Box::new(|| panic!("stopped job must not run")),
         Box::new(move || {
-            cancel_started_tx
-                .send(())
-                .expect("stop cancellation starts");
-            release_cancel_rx
-                .recv()
-                .expect("stop cancellation released");
+            cancel_started_tx.send(()).expect("stop cancellation starts");
+            release_cancel_rx.recv().expect("stop cancellation released");
         }),
     );
     pool.submit_job(job).expect("job accepted");
@@ -1019,13 +972,8 @@ fn test_ticket_stop_claim_wins_before_ticket_cancellation() {
     cancel_started_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("stop owns cancellation");
-    assert!(
-        !ticket.cancel_queued(),
-        "ticket must lose after stop claims the entry"
-    );
-    release_cancel_tx
-        .send(())
-        .expect("release stop cancellation");
+    assert!(!ticket.cancel_queued(), "ticket must lose after stop claims the entry");
+    release_cancel_tx.send(()).expect("release stop cancellation");
     let report = stop.join().expect("stop joins");
     assert_eq!(report.cancelled, 1);
     release_worker.send(()).expect("release worker");
@@ -1056,9 +1004,7 @@ fn test_ticket_cancel_during_accept_waits_and_releases_captures() {
     let submit_pool = Arc::clone(&pool);
     let (submitted_tx, submitted_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        submitted_tx
-            .send(submit_pool.submit_job(job))
-            .expect("submit result");
+        submitted_tx.send(submit_pool.submit_job(job)).expect("submit result");
     });
     accepted_rx
         .recv_timeout(Duration::from_secs(2))
@@ -1068,9 +1014,7 @@ fn test_ticket_cancel_during_accept_waits_and_releases_captures() {
     let (cancel_result_tx, cancel_result_rx) = mpsc::channel();
     std::thread::spawn(move || {
         cancel_barrier.wait();
-        cancel_result_tx
-            .send(ticket.cancel_queued())
-            .expect("cancel result");
+        cancel_result_tx.send(ticket.cancel_queued()).expect("cancel result");
     });
     barrier.wait();
     release_tx.send(()).expect("release acceptance");
@@ -1105,11 +1049,8 @@ fn test_ticket_acceptance_panic_and_rejection_never_cancel() {
     );
     assert!(!ticket.cancel_queued());
     assert_eq!(pool.stats().submitted_tasks, 0);
-    let (job, ticket) = pool.prepare_cancellable_job(
-        Box::new(|| panic!("must not accept")),
-        Box::new(|| {}),
-        Box::new(|| {}),
-    );
+    let (job, ticket) =
+        pool.prepare_cancellable_job(Box::new(|| panic!("must not accept")), Box::new(|| {}), Box::new(|| {}));
     pool.shutdown();
     assert!(pool.submit_job(job).is_err());
     assert!(!ticket.cancel_queued());
@@ -1171,15 +1112,10 @@ fn test_ticket_cancel_contains_run_capture_drop_panic_and_finishes_accounting() 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ticket.cancel_queued()));
     release.send(()).expect("release blocker");
     pool.shutdown();
-    assert!(
-        result.is_ok(),
-        "capture Drop panic must remain inside the job boundary"
-    );
+    assert!(result.is_ok(), "capture Drop panic must remain inside the job boundary");
     assert!(result.expect("cancellation does not unwind"));
     assert!(!ticket.cancel_queued(), "cancellation remains one-shot");
-    cancel_rx
-        .try_recv()
-        .expect("cancellation callback ran once");
+    cancel_rx.try_recv().expect("cancellation callback ran once");
     assert!(cancel_rx.try_recv().is_err());
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
     let stats = pool.stats();

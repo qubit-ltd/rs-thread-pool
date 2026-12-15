@@ -7,7 +7,6 @@ authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-thread-pool"
 description = "Dynamic and fixed thread pool executor services for Qubit Rust libraries"
-homepage = "https://github.com/qubit-ltd/rs-thread-pool"
 documentation = "https://docs.rs/qubit-thread-pool"
 readme = "README.md"
 keywords = ["thread-pool", "executor", "concurrency", "blocking"]
@@ -58,6 +57,9 @@ threadpool = "^1.8"
 # Tokio is used only by ordinary integration tests; its runtime is not modeled.
 [target.'cfg(not(loom))'.dev-dependencies]
 tokio = { version = "^1.54", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints.cargo]
+unused_dependencies = "allow"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)", "cfg(loom)"] }

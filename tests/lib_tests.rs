@@ -162,12 +162,7 @@ worker_destructor_panic_test!(
     false,
     false
 );
-worker_destructor_panic_test!(
-    test_fixed_worker_destructor_panic_with_hooks,
-    fixed_pool,
-    false,
-    true
-);
+worker_destructor_panic_test!(test_fixed_worker_destructor_panic_with_hooks, fixed_pool, false, true);
 worker_destructor_panic_test!(
     test_fixed_worker_destructor_error_panic_without_hooks,
     fixed_pool,
