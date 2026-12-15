@@ -10,12 +10,11 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use qubit_atomic::{Atomic, RmwOrder};
 use qubit_executor::CancelResult;
 use qubit_executor::TaskExecutionError;
 use qubit_executor::service::ExecutorService;
@@ -149,7 +148,10 @@ fn test_fixed_thread_pool_submit_callable_returns_value() {
         .submit_callable(ok_usize_task as fn() -> Result<usize, io::Error>)
         .expect("fixed thread pool should accept callable");
 
-    assert_eq!(handle.get().expect("callable should complete successfully"), 42,);
+    assert_eq!(
+        handle.get().expect("callable should complete successfully"),
+        42,
+    );
     pool.shutdown();
     pool.wait_termination();
 }
@@ -157,17 +159,17 @@ fn test_fixed_thread_pool_submit_callable_returns_value() {
 #[test]
 fn test_fixed_thread_pool_join_waits_for_detached_task_without_shutdown() {
     let pool = FixedThreadPool::new(1).expect("fixed thread pool should be created");
-    let completed = Arc::new(AtomicBool::new(false));
+    let completed = Arc::new(Atomic::<bool>::new(false));
     let completed_for_task = Arc::clone(&completed);
 
     pool.submit(move || {
-        completed_for_task.store(true, Ordering::Release);
+        completed_for_task.store(true);
         Ok::<(), io::Error>(())
     })
     .expect("fixed thread pool should accept detached task");
     pool.join();
 
-    assert!(completed.load(Ordering::Acquire));
+    assert!(completed.load());
     assert!(!pool.is_not_running());
     assert_eq!(
         pool.submit_callable(ok_usize_task as fn() -> Result<usize, io::Error>)
@@ -188,8 +190,12 @@ fn test_fixed_thread_pool_join_waits_for_running_and_queued_tasks() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -201,10 +207,16 @@ fn test_fixed_thread_pool_join_waits_for_running_and_queued_tasks() {
     let join_pool = Arc::clone(&pool);
     let join_waiter = thread::spawn(move || {
         join_pool.join();
-        join_done_tx.send(()).expect("test should receive join completion");
+        join_done_tx
+            .send(())
+            .expect("test should receive join completion");
     });
 
-    assert!(join_done_rx.recv_timeout(Duration::from_millis(30)).is_err());
+    assert!(
+        join_done_rx
+            .recv_timeout(Duration::from_millis(30))
+            .is_err()
+    );
     release_tx
         .send(())
         .expect("blocking task should receive release signal");
@@ -258,7 +270,10 @@ fn test_fixed_thread_pool_shutdown_rejection_contains_task_capture_drop_panic() 
         })
     }));
 
-    assert!(result.is_ok(), "rejected task capture panic must not escape submit");
+    assert!(
+        result.is_ok(),
+        "rejected task capture panic must not escape submit"
+    );
     assert!(matches!(
         result.expect("submit result should exist"),
         Err(SubmissionError::Shutdown)
@@ -278,8 +293,12 @@ fn test_fixed_thread_pool_bounded_queue_rejects_when_saturated() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -308,8 +327,12 @@ fn test_fixed_thread_pool_shutdown_drains_queued_tasks() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -323,7 +346,9 @@ fn test_fixed_thread_pool_shutdown_drains_queued_tasks() {
     release_tx
         .send(())
         .expect("blocking task should receive release signal");
-    first.get().expect("first task should complete successfully");
+    first
+        .get()
+        .expect("first task should complete successfully");
 
     assert!(matches!(rejected, Err(SubmissionError::Shutdown)));
     assert_eq!(second.get().expect("queued task should still run"), 42);
@@ -339,8 +364,12 @@ fn test_fixed_thread_pool_stop_cancels_queued_tasks() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -371,8 +400,12 @@ fn test_fixed_thread_pool_cancel_before_start_reports_cancelled() {
 
     let first = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("first task should be accepted");
@@ -395,12 +428,12 @@ fn test_fixed_thread_pool_cancel_before_start_reports_cancelled() {
 #[test]
 fn test_fixed_thread_pool_wait_termination_waits_for_running_task() {
     let pool = create_single_worker_pool();
-    let completed = Arc::new(AtomicBool::new(false));
+    let completed = Arc::new(Atomic::<bool>::new(false));
     let completed_for_task = Arc::clone(&completed);
 
     pool.submit_tracked(move || {
         std::thread::sleep(Duration::from_millis(80));
-        completed_for_task.store(true, Ordering::Release);
+        completed_for_task.store(true);
         Ok::<(), io::Error>(())
     })
     .expect("fixed thread pool should accept task");
@@ -409,20 +442,20 @@ fn test_fixed_thread_pool_wait_termination_waits_for_running_task() {
     pool.wait_termination();
 
     assert!(pool.is_terminated());
-    assert!(completed.load(Ordering::Acquire));
+    assert!(completed.load());
 }
 
 #[test]
 fn test_fixed_thread_pool_multiple_workers_drain_global_queue() {
     let pool = FixedThreadPool::new(2).expect("fixed thread pool should be created");
-    let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::new(Atomic::<usize>::new(0));
     let mut handles = Vec::new();
 
     for _ in 0..16 {
         let counter_for_task = Arc::clone(&counter);
         handles.push(
             pool.submit_tracked(move || {
-                counter_for_task.fetch_add(1, Ordering::AcqRel);
+                counter_for_task.rmw(RmwOrder::AcqRel).fetch_inc();
                 Ok::<(), io::Error>(())
             })
             .expect("fixed thread pool should accept task"),
@@ -432,7 +465,7 @@ fn test_fixed_thread_pool_multiple_workers_drain_global_queue() {
     for handle in handles {
         handle.get().expect("task should complete");
     }
-    wait_until(|| counter.load(Ordering::Acquire) == 16);
+    wait_until(|| counter.load() == 16);
     pool.shutdown();
     pool.wait_termination();
 }
@@ -440,7 +473,7 @@ fn test_fixed_thread_pool_multiple_workers_drain_global_queue() {
 #[test]
 fn test_fixed_thread_pool_large_pool_uses_global_queue_stop() {
     let pool = FixedThreadPool::new(5).expect("fixed thread pool should be created");
-    let release = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(Atomic::<bool>::new(false));
     let (started_tx, started_rx) = mpsc::channel();
     let mut running = Vec::new();
 
@@ -449,8 +482,10 @@ fn test_fixed_thread_pool_large_pool_uses_global_queue_stop() {
         let started_tx = started_tx.clone();
         running.push(
             pool.submit_tracked(move || {
-                started_tx.send(()).expect("test should receive task start signal");
-                while !release_for_task.load(Ordering::Acquire) {
+                started_tx
+                    .send(())
+                    .expect("test should receive task start signal");
+                while !release_for_task.load() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Ok::<(), io::Error>(())
@@ -475,7 +510,7 @@ fn test_fixed_thread_pool_large_pool_uses_global_queue_stop() {
     assert_eq!(report.queued, 1);
     assert_eq!(report.cancelled, 1);
     assert!(matches!(queued.get(), Err(TaskExecutionError::Cancelled)));
-    release.store(true, Ordering::Release);
+    release.store(true);
     for handle in running {
         handle.get().expect("running task should complete");
     }
@@ -508,7 +543,9 @@ fn test_fixed_thread_pool_large_pool_runs_global_queue_tasks() {
 fn test_fixed_thread_pool_default_uses_builder_defaults() {
     let pool = FixedThreadPool::default();
 
-    let expected_pool_size = thread::available_parallelism().map(usize::from).unwrap_or(1);
+    let expected_pool_size = thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1);
     assert_eq!(pool.pool_size(), expected_pool_size);
     let stats = pool.stats();
     assert_eq!(stats.core_pool_size, expected_pool_size);
@@ -555,7 +592,7 @@ fn test_fixed_thread_pool_default_executes_tasks() {
 fn test_fixed_thread_pool_stop_cancels_queued_batch() {
     let pool = create_single_worker_pool();
     const TASK_COUNT: usize = 256;
-    let release = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(Atomic::<bool>::new(false));
     let (started_tx, started_rx) = mpsc::channel();
     let mut handles = Vec::with_capacity(TASK_COUNT);
 
@@ -564,8 +601,10 @@ fn test_fixed_thread_pool_stop_cancels_queued_batch() {
         let started_tx = started_tx.clone();
         handles.push(
             pool.submit_tracked(move || {
-                started_tx.send(()).expect("test should receive task start signal");
-                while !release_for_task.load(Ordering::Acquire) {
+                started_tx
+                    .send(())
+                    .expect("test should receive task start signal");
+                while !release_for_task.load() {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Ok::<(), io::Error>(())
@@ -582,7 +621,7 @@ fn test_fixed_thread_pool_stop_cancels_queued_batch() {
     assert_eq!(report.running, 1);
     assert_eq!(report.queued, TASK_COUNT - 1);
     assert_eq!(report.cancelled, TASK_COUNT - 1);
-    release.store(true, Ordering::Release);
+    release.store(true);
     pool.wait_termination();
 
     let mut cancelled = 0usize;

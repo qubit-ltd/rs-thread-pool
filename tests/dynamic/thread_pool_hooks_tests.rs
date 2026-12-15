@@ -10,12 +10,10 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_executor::service::ExecutorService;
 use qubit_thread_pool::ThreadPool;
 
@@ -27,31 +25,31 @@ impl Drop for PanickingPayload {
     }
 }
 
-struct NestedPanickingPayload(Arc<AtomicUsize>);
+struct NestedPanickingPayload(Arc<Atomic<usize>>);
 
 impl Drop for NestedPanickingPayload {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.fetch_inc();
         panic!("nested payload destructor panic");
     }
 }
 
 struct OuterPanickingPayload {
-    drops: Arc<AtomicUsize>,
-    nested_drops: Arc<AtomicUsize>,
+    drops: Arc<Atomic<usize>>,
+    nested_drops: Arc<Atomic<usize>>,
 }
 
-struct CountedPayload(Arc<AtomicUsize>);
+struct CountedPayload(Arc<Atomic<usize>>);
 
 impl Drop for CountedPayload {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::Relaxed);
+        self.0.fetch_inc();
     }
 }
 
 impl Drop for OuterPanickingPayload {
     fn drop(&mut self) {
-        self.drops.fetch_add(1, Ordering::Relaxed);
+        self.drops.fetch_inc();
         std::panic::panic_any(NestedPanickingPayload(Arc::clone(&self.nested_drops)));
     }
 }
@@ -138,8 +136,8 @@ fn test_thread_pool_hook_payload_destructor_panic_is_contained() {
 
 #[test]
 fn test_thread_pool_nested_hook_payload_destructor_panic_is_contained() {
-    let outer_drops = Arc::new(AtomicUsize::new(0));
-    let nested_drops = Arc::new(AtomicUsize::new(0));
+    let outer_drops = Arc::new(Atomic::<usize>::new(0));
+    let nested_drops = Arc::new(Atomic::<usize>::new(0));
     let hook_outer_drops = Arc::clone(&outer_drops);
     let hook_nested_drops = Arc::clone(&nested_drops);
     let pool = ThreadPool::builder()
@@ -158,20 +156,24 @@ fn test_thread_pool_nested_hook_payload_destructor_panic_is_contained() {
         Ok::<(), io::Error>(())
     })
     .expect("task accepted");
-    done_rx.recv_timeout(Duration::from_secs(2)).expect("task progresses");
+    done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("task progresses");
     pool.shutdown();
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
-    assert_eq!(outer_drops.load(Ordering::Relaxed), 1);
-    assert_eq!(nested_drops.load(Ordering::Relaxed), 0);
+    assert_eq!(outer_drops.load_relaxed(), 1);
+    assert_eq!(nested_drops.load_relaxed(), 0);
 }
 
 #[test]
 fn test_thread_pool_ordinary_hook_panic_payload_is_dropped() {
-    let payload_drops = Arc::new(AtomicUsize::new(0));
+    let payload_drops = Arc::new(Atomic::<usize>::new(0));
     let hook_payload_drops = Arc::clone(&payload_drops);
     let pool = ThreadPool::builder()
         .pool_size(1)
-        .before_task(move |_| std::panic::panic_any(CountedPayload(Arc::clone(&hook_payload_drops))))
+        .before_task(move |_| {
+            std::panic::panic_any(CountedPayload(Arc::clone(&hook_payload_drops)))
+        })
         .build()
         .expect("pool builds");
     let (done_tx, done_rx) = mpsc::channel();
@@ -180,10 +182,12 @@ fn test_thread_pool_ordinary_hook_panic_payload_is_dropped() {
         Ok::<(), io::Error>(())
     })
     .expect("task accepted");
-    done_rx.recv_timeout(Duration::from_secs(2)).expect("task progresses");
+    done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("task progresses");
     pool.shutdown();
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
-    assert_eq!(payload_drops.load(Ordering::Relaxed), 1);
+    assert_eq!(payload_drops.load_relaxed(), 1);
 }
 
 #[test]
@@ -205,8 +209,12 @@ fn test_thread_pool_runs_task_hooks_for_queued_jobs() {
     let (release_tx, release_rx) = mpsc::channel();
     let running = pool
         .submit_tracked(move || {
-            started_tx.send(()).expect("test should receive task start signal");
-            release_rx.recv().map_err(|err| io::Error::other(err.to_string()))?;
+            started_tx
+                .send(())
+                .expect("test should receive task start signal");
+            release_rx
+                .recv()
+                .map_err(|err| io::Error::other(err.to_string()))?;
             Ok::<(), io::Error>(())
         })
         .expect("running task should be accepted");
@@ -215,7 +223,9 @@ fn test_thread_pool_runs_task_hooks_for_queued_jobs() {
         .submit_tracked(ok_unit_task as fn() -> Result<(), io::Error>)
         .expect("queued task should be accepted");
 
-    release_tx.send(()).expect("running task should receive release signal");
+    release_tx
+        .send(())
+        .expect("running task should receive release signal");
     running.get().expect("running task should complete");
     queued.get().expect("queued task should complete");
     pool.shutdown();
@@ -254,7 +264,9 @@ fn test_termination_waits_for_shutdown_exit_hook() {
     assert!(!pool.is_terminated());
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
 
-    release_tx.send(()).expect("worker exit hook should be released");
+    release_tx
+        .send(())
+        .expect("worker exit hook should be released");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
 }
 
@@ -291,9 +303,13 @@ fn test_termination_waits_for_all_concurrent_exit_hooks() {
     assert!(!pool.is_terminated());
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
 
-    release_tx.send(()).expect("first exit hook should be released");
+    release_tx
+        .send(())
+        .expect("first exit hook should be released");
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
-    release_tx.send(()).expect("second exit hook should be released");
+    release_tx
+        .send(())
+        .expect("second exit hook should be released");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
 }
 
@@ -323,7 +339,8 @@ fn test_termination_waits_for_core_size_shrink_exit_hooks_and_preserves_capacity
         .expect("thread pool should be created");
 
     assert_eq!(pool.live_worker_count(), 2);
-    pool.set_core_pool_size(1).expect("core pool size should shrink");
+    pool.set_core_pool_size(1)
+        .expect("core pool size should shrink");
     entered_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("excess core worker should enter its exit hook");
@@ -339,9 +356,13 @@ fn test_termination_waits_for_core_size_shrink_exit_hooks_and_preserves_capacity
     assert!(!pool.is_terminated());
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
 
-    release_tx.send(()).expect("first exit hook should be released");
+    release_tx
+        .send(())
+        .expect("first exit hook should be released");
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
-    release_tx.send(()).expect("second exit hook should be released");
+    release_tx
+        .send(())
+        .expect("second exit hook should be released");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
 }
 
@@ -351,7 +372,7 @@ fn test_maximum_shrink_exit_hook_remains_in_termination() {
     let (release_tx, release_rx) = mpsc::channel();
     let _release_guard = ReleaseExitHookOnDrop(release_tx.clone());
     let release_rx = Arc::new(Mutex::new(release_rx));
-    let first_exit = Arc::new(AtomicBool::new(true));
+    let first_exit = Arc::new(Atomic::<bool>::new(true));
     let pool = ThreadPool::builder()
         .core_pool_size(1)
         .maximum_pool_size(2)
@@ -360,8 +381,10 @@ fn test_maximum_shrink_exit_hook_remains_in_termination() {
             let release_rx = Arc::clone(&release_rx);
             let first_exit = Arc::clone(&first_exit);
             move |_| {
-                if first_exit.swap(false, Ordering::AcqRel) {
-                    entered_tx.send(()).expect("first exit hook should be observed");
+                if first_exit.fetch_clear() {
+                    entered_tx
+                        .send(())
+                        .expect("first exit hook should be observed");
                     release_rx
                         .lock()
                         .expect("hook release receiver should lock")
@@ -391,7 +414,9 @@ fn test_maximum_shrink_exit_hook_remains_in_termination() {
     let (extra_release_tx, extra_release_rx) = mpsc::channel();
     let extra = pool
         .submit_tracked(move || {
-            extra_started_tx.send(()).expect("extra worker should start");
+            extra_started_tx
+                .send(())
+                .expect("extra worker should start");
             extra_release_rx
                 .recv_timeout(Duration::from_secs(3))
                 .map_err(io::Error::other)?;
@@ -399,8 +424,11 @@ fn test_maximum_shrink_exit_hook_remains_in_termination() {
         })
         .expect("extra task should create a second worker");
     wait_started(extra_started_rx);
-    pool.set_maximum_pool_size(1).expect("maximum should shrink");
-    extra_release_tx.send(()).expect("extra worker should be released");
+    pool.set_maximum_pool_size(1)
+        .expect("maximum should shrink");
+    extra_release_tx
+        .send(())
+        .expect("extra worker should be released");
     extra.get().expect("extra task should finish");
     entered_rx
         .recv_timeout(Duration::from_secs(2))
@@ -408,9 +436,13 @@ fn test_maximum_shrink_exit_hook_remains_in_termination() {
     assert_eq!(pool.live_worker_count(), 1);
 
     pool.shutdown();
-    first_release_tx.send(()).expect("remaining worker should be released");
+    first_release_tx
+        .send(())
+        .expect("remaining worker should be released");
     first.get().expect("first task should finish");
-    backlog.get().expect("backlog should finish during shutdown");
+    backlog
+        .get()
+        .expect("backlog should finish during shutdown");
     assert!(!pool.wait_termination_timeout(Duration::from_millis(20)));
     release_tx.send(()).expect("exit hook should be released");
     assert!(pool.wait_termination_timeout(Duration::from_secs(2)));
