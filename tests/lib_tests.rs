@@ -10,11 +10,10 @@ mod fixed;
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_executor::service::ExecutorService;
 use qubit_thread_pool::FixedThreadPool;
 use qubit_thread_pool::ThreadPool;
@@ -53,11 +52,11 @@ impl Drop for WorkerDestructorError {
     }
 }
 
-struct CountedWorkerPayload(Arc<AtomicUsize>);
+struct CountedWorkerPayload(Arc<Atomic<usize>>);
 
 impl Drop for CountedWorkerPayload {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_inc();
     }
 }
 
@@ -65,7 +64,7 @@ macro_rules! worker_destructor_panic_test {
     ($name:ident, $pool:expr, $error_result:expr, $with_hooks:expr) => {
         #[test]
         fn $name() {
-            let after_task_count = Arc::new(AtomicUsize::new(0));
+            let after_task_count = Arc::new(Atomic::<usize>::new(0));
             let pool = $pool(after_task_count.clone(), $with_hooks);
             let first = if $error_result {
                 pool.submit(|| Err::<(), _>(WorkerDestructorError))
@@ -97,19 +96,19 @@ macro_rules! worker_destructor_panic_test {
             assert_eq!(stats.running_tasks, 0);
             assert_eq!(stats.cancelled_tasks, 0);
             if $with_hooks {
-                assert_eq!(after_task_count.load(Ordering::SeqCst), 2);
+                assert_eq!(after_task_count.load_seq_cst(), 2);
             }
         }
     };
 }
 
-fn dynamic_pool(after_count: Arc<AtomicUsize>, hooks: bool) -> ThreadPool {
+fn dynamic_pool(after_count: Arc<Atomic<usize>>, hooks: bool) -> ThreadPool {
     let builder = ThreadPool::builder().pool_size(1);
     if hooks {
         builder
             .before_task(|_| {})
             .after_task(move |_| {
-                after_count.fetch_add(1, Ordering::SeqCst);
+                after_count.seq_cst().fetch_inc();
             })
             .build()
             .expect("dynamic pool should be created")
@@ -118,13 +117,13 @@ fn dynamic_pool(after_count: Arc<AtomicUsize>, hooks: bool) -> ThreadPool {
     }
 }
 
-fn fixed_pool(after_count: Arc<AtomicUsize>, hooks: bool) -> FixedThreadPool {
+fn fixed_pool(after_count: Arc<Atomic<usize>>, hooks: bool) -> FixedThreadPool {
     let builder = FixedThreadPool::builder().pool_size(1);
     if hooks {
         builder
             .before_task(|_| {})
             .after_task(move |_| {
-                after_count.fetch_add(1, Ordering::SeqCst);
+                after_count.seq_cst().fetch_inc();
             })
             .build()
             .expect("fixed pool should be created")
@@ -163,7 +162,12 @@ worker_destructor_panic_test!(
     false,
     false
 );
-worker_destructor_panic_test!(test_fixed_worker_destructor_panic_with_hooks, fixed_pool, false, true);
+worker_destructor_panic_test!(
+    test_fixed_worker_destructor_panic_with_hooks,
+    fixed_pool,
+    false,
+    true
+);
 worker_destructor_panic_test!(
     test_fixed_worker_destructor_error_panic_without_hooks,
     fixed_pool,
@@ -179,7 +183,7 @@ worker_destructor_panic_test!(
 
 #[test]
 fn test_dynamic_worker_destructor_ordinary_payload_drops_once() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let payload = CountedWorkerPayload(Arc::clone(&drops));
     let pool = ThreadPool::new(1).expect("dynamic pool should be created");
     pool.submit(move || {
@@ -189,12 +193,12 @@ fn test_dynamic_worker_destructor_ordinary_payload_drops_once() {
     .expect("task accepted");
     pool.shutdown();
     assert!(pool.wait_termination_timeout(Duration::from_secs(5)));
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 }
 
 #[test]
 fn test_fixed_worker_destructor_ordinary_payload_drops_once() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let payload = CountedWorkerPayload(Arc::clone(&drops));
     let pool = FixedThreadPool::new(1).expect("fixed pool should be created");
     pool.submit(move || {
@@ -204,5 +208,5 @@ fn test_fixed_worker_destructor_ordinary_payload_drops_once() {
     .expect("task accepted");
     pool.shutdown();
     assert!(pool.wait_termination_timeout(Duration::from_secs(5)));
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 }
