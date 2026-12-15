@@ -2,7 +2,7 @@
 name = "qubit-thread-pool"
 version = "0.12.6"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-thread-pool"
@@ -35,11 +35,13 @@ doctest = true
 [features]
 default = []
 async-wait = ["dep:tokio"]
-loom-model = ["dep:loom"]
+loom-model = ["dep:loom", "dep:qubit-atomic-loom"]
 
 [dependencies]
 crossbeam-deque = "^0.8"
 loom = { version = "^0.7", optional = true }
+qubit-atomic = "^0.19"
+qubit-atomic-loom = { version = "^0.19", optional = true }
 thiserror = "^2.0"
 tokio = { version = "^1.54", features = ["sync"], optional = true }
 

@@ -499,6 +499,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "qubit-atomic"
+version = "0.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8ae637ccfde72033dcc98ac8545f405e7bbe24ce77932aa07acb737d6973a31"
+dependencies = [
+ "arc-swap",
+ "portable-atomic",
+]
+
+[[package]]
+name = "qubit-atomic-loom"
+version = "0.19.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9b569ab179554c435849bca10ad25589842130bcf194a310398195268b20721"
+dependencies = [
+ "loom",
+ "qubit-atomic 0.19.1",
+]
+
+[[package]]
 name = "qubit-clock"
 version = "0.13.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -526,7 +546,7 @@ dependencies = [
  "log",
  "oneshot",
  "parking_lot",
- "qubit-atomic",
+ "qubit-atomic 0.17.10",
  "qubit-collections",
  "qubit-fast-cas",
  "qubit-function",
@@ -575,6 +595,8 @@ dependencies = [
  "crossbeam-deque",
  "loom",
  "qubit-argument",
+ "qubit-atomic 0.19.1",
+ "qubit-atomic-loom",
  "qubit-executor",
  "qubit-function",
  "qubit-lock",

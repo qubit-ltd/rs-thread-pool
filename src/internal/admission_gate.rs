@@ -7,7 +7,7 @@
 // =============================================================================
 
 use super::sync::AtomicUsize;
-use super::sync::Ordering;
+use super::sync::RmwOrder;
 
 const CLOSED: usize = 1usize << (usize::BITS - 1);
 const COUNT_MASK: usize = CLOSED - 1;
@@ -40,20 +40,18 @@ impl AdmissionGate {
     /// available bits.
     #[must_use]
     pub(crate) fn try_enter(&self) -> bool {
-        let mut current = self.state.load(Ordering::Acquire);
-        loop {
-            if current & CLOSED != 0 {
-                return false;
-            }
-            assert!(current & COUNT_MASK < COUNT_MASK, "admission count overflow");
-            match self
-                .state
-                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => return true,
-                Err(observed) => current = observed,
-            }
-        }
+        self.state
+            .try_fetch_update(|current| {
+                if current & CLOSED != 0 {
+                    return None;
+                }
+                assert!(
+                    current & COUNT_MASK < COUNT_MASK,
+                    "admission count overflow"
+                );
+                Some(current + 1)
+            })
+            .is_ok()
     }
 
     /// Closes the gate. Existing entrants are allowed to leave normally.
@@ -62,7 +60,7 @@ impl AdmissionGate {
     /// to `try_enter`.
     #[inline]
     pub(crate) fn close(&self) {
-        self.state.fetch_or(CLOSED, Ordering::AcqRel);
+        self.state.fetch_or(CLOSED);
     }
 
     /// Leaves admission and reports whether this was the last entrant.
@@ -73,7 +71,7 @@ impl AdmissionGate {
     #[must_use]
     #[inline]
     pub(crate) fn leave(&self) -> bool {
-        let previous = self.state.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.state.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous & COUNT_MASK > 0, "admission count underflow");
         previous & COUNT_MASK == 1
     }
@@ -85,7 +83,7 @@ impl AdmissionGate {
     #[must_use]
     #[inline]
     pub(crate) fn inflight_count(&self) -> usize {
-        self.state.load(Ordering::Acquire) & COUNT_MASK
+        self.state.load() & COUNT_MASK
     }
 
     /// Returns whether new submissions may enter.
@@ -95,6 +93,6 @@ impl AdmissionGate {
     #[must_use]
     #[inline]
     pub(crate) fn is_open(&self) -> bool {
-        self.state.load(Ordering::Acquire) & CLOSED == 0
+        self.state.load() & CLOSED == 0
     }
 }

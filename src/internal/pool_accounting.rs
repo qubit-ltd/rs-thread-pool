@@ -7,10 +7,10 @@
 // =============================================================================
 //! Shared admission and task accounting for thread pools.
 
-use super::AdmissionGate;
 use super::pool_counter_snapshot::PoolCounterSnapshot;
 use super::sync::AtomicUsize;
-use super::sync::Ordering;
+use super::sync::RmwOrder;
+use super::AdmissionGate;
 
 /// Admission, queue reservations, and task counters shared by both pool kinds.
 pub(crate) struct PoolAccounting {
@@ -95,14 +95,14 @@ impl PoolAccounting {
     #[must_use]
     #[inline]
     pub(crate) fn queued_count(&self) -> usize {
-        self.queued_task_count.load(Ordering::Acquire)
+        self.queued_task_count.load()
     }
 
     /// Returns the number of jobs currently held by workers.
     #[must_use]
     #[inline]
     pub(crate) fn running_count(&self) -> usize {
-        self.running_task_count.load(Ordering::Acquire)
+        self.running_task_count.load()
     }
 
     /// Returns the configured queue limit, or `None` for an unbounded queue.
@@ -117,12 +117,7 @@ impl PoolAccounting {
     #[inline]
     pub(crate) fn try_reserve_bounded_slot(&self) -> bool {
         if let Some(capacity) = self.queue_capacity {
-            return self
-                .queue_slot_count
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                    (current < capacity).then_some(current + 1)
-                })
-                .is_ok();
+            return self.queue_slot_count.try_fetch_inc_up_to(capacity).is_ok();
         }
         self.reserve_worker_handoff_slot();
         true
@@ -131,47 +126,49 @@ impl PoolAccounting {
     /// Reserves a job for a newly spawned worker regardless of queue capacity.
     #[inline]
     pub(crate) fn reserve_worker_handoff_slot(&self) {
-        self.queue_slot_count.fetch_add(1, Ordering::Release);
+        self.queue_slot_count.rmw(RmwOrder::Release).fetch_inc();
     }
 
     /// Releases a reservation whose acceptance failed.
     /// Panics if no queue slot is reserved.
     pub(crate) fn rollback_reserved_slot(&self) {
-        let previous = self.queue_slot_count.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.queue_slot_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "queue slot counter underflow");
     }
 
     /// Records an accepted job before the caller makes it visible to workers.
     /// The caller must already own a queue slot.
     pub(crate) fn publish_accepted_job(&self) {
-        self.submitted_task_count.fetch_add(1, Ordering::Release);
-        self.queued_task_count.fetch_add(1, Ordering::Release);
+        self.submitted_task_count.rmw(RmwOrder::Release).fetch_inc();
+        self.queued_task_count.rmw(RmwOrder::Release).fetch_inc();
     }
 
     /// Transfers a claimed queued job to running accounting and releases its
     /// queue slot. Panics if no queued job or reserved slot exists.
     pub(crate) fn claim_queued_job(&self) {
-        let previous = self.queued_task_count.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.queued_task_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "queued task counter underflow");
         // Publish running ownership before releasing the reservation so idle
         // checks cannot observe a gap between queued and running work.
-        self.running_task_count.fetch_add(1, Ordering::Release);
+        self.running_task_count.rmw(RmwOrder::Release).fetch_inc();
         self.rollback_reserved_slot();
     }
 
     /// Starts cancellation of a claimed queued job, retaining its slot until
     /// the callback finishes. Panics if no queued job exists.
     pub(crate) fn begin_cancel_queued_job(&self) {
-        let previous = self.queued_task_count.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.queued_task_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "queued task counter underflow");
-        self.cancelling_task_count.fetch_add(1, Ordering::Release);
+        self.cancelling_task_count
+            .rmw(RmwOrder::Release)
+            .fetch_inc();
     }
 
     /// Records a completed cancellation callback and releases its slot.
     /// Panics if no cancellation or reserved slot exists.
     pub(crate) fn finish_cancelled_job(&self) {
-        self.cancelled_task_count.fetch_add(1, Ordering::Release);
-        let previous = self.cancelling_task_count.fetch_sub(1, Ordering::AcqRel);
+        self.cancelled_task_count.rmw(RmwOrder::Release).fetch_inc();
+        let previous = self.cancelling_task_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "cancelling task counter underflow");
         self.rollback_reserved_slot();
     }
@@ -179,8 +176,8 @@ impl PoolAccounting {
     /// Records completion of a worker-held job.
     /// Panics if no job is running.
     pub(crate) fn finish_running_job(&self) {
-        self.completed_task_count.fetch_add(1, Ordering::Release);
-        let previous = self.running_task_count.fetch_sub(1, Ordering::AcqRel);
+        self.completed_task_count.rmw(RmwOrder::Release).fetch_inc();
+        let previous = self.running_task_count.rmw(RmwOrder::AcqRel).fetch_dec();
         assert!(previous > 0, "running task counter underflow");
     }
 
@@ -192,10 +189,10 @@ impl PoolAccounting {
             inflight_submissions: self.inflight_count(),
             queued_tasks: self.queued_count(),
             running_tasks: self.running_count(),
-            cancelling_tasks: self.cancelling_task_count.load(Ordering::Acquire),
-            submitted_tasks: self.submitted_task_count.load(Ordering::Acquire),
-            completed_tasks: self.completed_task_count.load(Ordering::Acquire),
-            cancelled_tasks: self.cancelled_task_count.load(Ordering::Acquire),
+            cancelling_tasks: self.cancelling_task_count.load(),
+            submitted_tasks: self.submitted_task_count.load(),
+            completed_tasks: self.completed_task_count.load(),
+            cancelled_tasks: self.cancelled_task_count.load(),
         }
     }
 
@@ -205,9 +202,9 @@ impl PoolAccounting {
     #[must_use]
     pub(crate) fn is_idle(&self) -> bool {
         self.inflight_count() == 0
-            && self.queue_slot_count.load(Ordering::Acquire) == 0
+            && self.queue_slot_count.load() == 0
             && self.running_count() == 0
-            && self.cancelling_task_count.load(Ordering::Acquire) == 0
+            && self.cancelling_task_count.load() == 0
     }
 }
 
@@ -215,7 +212,6 @@ impl PoolAccounting {
 mod loom_tests {
     use loom::model;
     use loom::sync::Arc;
-    use loom::sync::atomic::Ordering;
     use loom::thread;
 
     use super::PoolAccounting;
@@ -229,19 +225,19 @@ mod loom_tests {
             let second_accounting = Arc::clone(&accounting);
             let first = thread::spawn(move || {
                 if first_accounting.try_reserve_bounded_slot() {
-                    assert_eq!(first_accounting.queue_slot_count.load(Ordering::Acquire), 1);
+                    assert_eq!(first_accounting.queue_slot_count.load(), 1);
                     first_accounting.rollback_reserved_slot();
                 }
             });
             let second = thread::spawn(move || {
                 if second_accounting.try_reserve_bounded_slot() {
-                    assert_eq!(second_accounting.queue_slot_count.load(Ordering::Acquire), 1);
+                    assert_eq!(second_accounting.queue_slot_count.load(), 1);
                     second_accounting.rollback_reserved_slot();
                 }
             });
             first.join().expect("first contender should finish");
             second.join().expect("second contender should finish");
-            assert_eq!(accounting.queue_slot_count.load(Ordering::Acquire), 0);
+            assert_eq!(accounting.queue_slot_count.load(), 0);
             assert!(accounting.is_idle());
             assert!(accounting.try_reserve_bounded_slot());
             accounting.rollback_reserved_slot();
