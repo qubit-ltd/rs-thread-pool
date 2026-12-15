@@ -8,15 +8,14 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 use std::time::Instant;
 
 mod internal;
 
+use qubit_atomic::Atomic;
+use qubit_atomic::RmwOrder;
 use qubit_executor::service::ExecutorServiceLifecycle;
 use qubit_executor::service::RejectedTask;
 use qubit_executor::service::StopReport;
@@ -34,13 +33,13 @@ pub(super) use self::internal::ThreadPoolSubmitGuard;
 use super::thread_pool_config::ThreadPoolConfig;
 use super::thread_pool_state::ThreadPoolState;
 use super::thread_pool_worker::ThreadPoolWorker;
+use crate::internal::PoolAccounting;
+use crate::pool_job::QueuedJob;
 use crate::ExecutorServiceBuilderError;
 use crate::PoolJob;
 use crate::PoolJobSubmissionError;
 use crate::ThreadPoolHooks;
 use crate::ThreadPoolStats;
-use crate::internal::PoolAccounting;
-use crate::pool_job::QueuedJob;
 
 /// Shared state for a thread pool.
 pub(crate) struct ThreadPoolInner {
@@ -49,29 +48,29 @@ pub(crate) struct ThreadPoolInner {
     /// Shared admission and task counters.
     accounting: PoolAccounting,
     /// Whether immediate shutdown has requested workers to stop taking jobs.
-    stop_now: AtomicBool,
+    stop_now: Atomic<bool>,
     /// Advisory flag telling workers to check maximum-size retirement before
     /// taking queued work.
-    retire_excess_workers: AtomicBool,
+    retire_excess_workers: Atomic<bool>,
     /// Successfully spawned workers that have not exited yet.
-    live_worker_count: AtomicUsize,
+    live_worker_count: Atomic<usize>,
     /// Test-only switch used to exercise reservation unwind cleanup.
     #[cfg(test)]
-    panic_after_worker_reservation: AtomicBool,
+    panic_after_worker_reservation: Atomic<bool>,
     /// Test-only switch for deterministic worker-spawn rejection coverage.
     #[cfg(test)]
-    fail_next_worker_spawn: AtomicBool,
+    fail_next_worker_spawn: Atomic<bool>,
     /// One-pool deterministic notification scheduling control.
     #[cfg(test)]
     notification_control: Arc<crate::tests::notification_control::NotificationControl>,
     /// Number of workers currently blocked or about to block waiting for work.
-    idle_worker_count: AtomicUsize,
+    idle_worker_count: Atomic<usize>,
     /// Number of idle-worker wakeups already requested but not yet consumed.
-    pending_worker_wakes: AtomicUsize,
+    pending_worker_wakes: Atomic<usize>,
     /// Number of callers waiting for in-flight submitters to leave admission.
-    submit_waiter_count: AtomicUsize,
+    submit_waiter_count: Atomic<usize>,
     /// Number of callers waiting for accepted work to become idle.
-    idle_waiter_count: AtomicUsize,
+    idle_waiter_count: Atomic<usize>,
     /// Removable FIFO; always lock this before an entry ownership mutex.
     global_queue: Mutex<VecDeque<Arc<QueuedJob>>>,
     /// Prefix used for naming newly spawned workers.
@@ -106,19 +105,21 @@ impl ThreadPoolInner {
         Self {
             state_monitor: ParkingLotMonitor::new(ThreadPoolState::new(config)),
             accounting: PoolAccounting::new(queue_capacity),
-            stop_now: AtomicBool::new(false),
-            retire_excess_workers: AtomicBool::new(false),
-            live_worker_count: AtomicUsize::new(0),
+            stop_now: Atomic::new(false),
+            retire_excess_workers: Atomic::new(false),
+            live_worker_count: Atomic::new(0),
             #[cfg(test)]
-            panic_after_worker_reservation: AtomicBool::new(false),
+            panic_after_worker_reservation: Atomic::new(false),
             #[cfg(test)]
-            fail_next_worker_spawn: AtomicBool::new(false),
+            fail_next_worker_spawn: Atomic::new(false),
             #[cfg(test)]
-            notification_control: Arc::new(crate::tests::notification_control::NotificationControl::new()),
-            idle_worker_count: AtomicUsize::new(0),
-            pending_worker_wakes: AtomicUsize::new(0),
-            submit_waiter_count: AtomicUsize::new(0),
-            idle_waiter_count: AtomicUsize::new(0),
+            notification_control: Arc::new(
+                crate::tests::notification_control::NotificationControl::new(),
+            ),
+            idle_worker_count: Atomic::new(0),
+            pending_worker_wakes: Atomic::new(0),
+            submit_waiter_count: Atomic::new(0),
+            idle_waiter_count: Atomic::new(0),
             global_queue: Mutex::new(VecDeque::new()),
             thread_name_prefix,
             stack_size,
@@ -219,7 +220,9 @@ impl ThreadPoolInner {
 
     #[cfg(test)]
     /// Returns this inner pool's deterministic notification controller.
-    pub(crate) fn notification_control(&self) -> Arc<crate::tests::notification_control::NotificationControl> {
+    pub(crate) fn notification_control(
+        &self,
+    ) -> Arc<crate::tests::notification_control::NotificationControl> {
         Arc::clone(&self.notification_control)
     }
 
@@ -239,7 +242,7 @@ impl ThreadPoolInner {
     /// authoritative under the state monitor.
     #[inline]
     pub(crate) fn should_check_maximum_retirement(&self) -> bool {
-        self.retire_excess_workers.load(Ordering::Acquire)
+        self.retire_excess_workers.load()
     }
 
     /// Refreshes the retirement hint while the caller holds the state monitor.
@@ -248,9 +251,9 @@ impl ThreadPoolInner {
     ///
     /// * `state` - Locked pool lifecycle and worker state.
     pub(crate) fn refresh_maximum_retirement_hint_locked(&self, state: &ThreadPoolState) {
-        let should_retire =
-            state.lifecycle == ExecutorServiceLifecycle::Running && state.live_workers > state.maximum_pool_size;
-        self.retire_excess_workers.store(should_retire, Ordering::Release);
+        let should_retire = state.lifecycle == ExecutorServiceLifecycle::Running
+            && state.live_workers > state.maximum_pool_size;
+        self.retire_excess_workers.store(should_retire);
     }
 
     /// Acquires the pool state and reads it while holding the monitor lock.
@@ -320,7 +323,7 @@ impl ThreadPoolInner {
     ///
     /// `true` when the last in-flight submitter should wake idle waiters.
     fn has_idle_waiters(&self) -> bool {
-        self.idle_waiter_count.load(Ordering::Acquire) > 0
+        self.idle_waiter_count.load() > 0
     }
 
     /// Wakes monitor waiters after the last submitter leaves admission.
@@ -403,9 +406,13 @@ impl ThreadPoolInner {
     ) -> Result<(), PoolJobSubmissionError> {
         let entry = job.take_queue_entry();
         if let Some(entry) = &entry {
-            crate::pool_job::begin_acceptance(&mut entry.lock(), crate::internal::sync::current_thread_id());
+            crate::pool_job::begin_acceptance(
+                &mut entry.lock(),
+                crate::internal::sync::current_thread_id(),
+            );
         }
-        let mut transaction = reserved_transaction.unwrap_or_else(|| AcceptedJobGuard::new(self, entry.clone()));
+        let mut transaction =
+            reserved_transaction.unwrap_or_else(|| AcceptedJobGuard::new(self, entry.clone()));
         #[cfg(test)]
         self.notification_control
             .pause(crate::tests::notification_control::Phase::AcceptanceEntered);
@@ -514,7 +521,8 @@ impl ThreadPoolInner {
         let transaction = AcceptedJobGuard::new(self, None);
         let (handle, completion) = TaskEndpointPair::new().into_parts();
         let job = PoolJob::from_task(task, completion);
-        if let Err(error) = self.accept_and_enqueue_reserved_job_with_guard(job, Some(transaction)) {
+        if let Err(error) = self.accept_and_enqueue_reserved_job_with_guard(job, Some(transaction))
+        {
             panic!("typed callable acceptance unexpectedly failed: {error}");
         }
         Ok(handle)
@@ -588,7 +596,10 @@ impl ThreadPoolInner {
     /// Returns [`SubmissionError::Shutdown`], [`SubmissionError::Saturated`],
     /// or [`SubmissionError::WorkerSpawnFailed`] according to the dynamic
     /// admission state observed under the monitor.
-    fn submit_with_state_lock(self: &Arc<Self>, job: PoolJob) -> Result<(), PoolJobSubmissionError> {
+    fn submit_with_state_lock(
+        self: &Arc<Self>,
+        job: PoolJob,
+    ) -> Result<(), PoolJobSubmissionError> {
         if let Err(error) = self.reserve_submission_with_state_lock() {
             // Destructors are user code too: release the state monitor first.
             job.discard();
@@ -688,7 +699,7 @@ impl ThreadPoolInner {
         state.live_workers += 1;
         let reservation = ReservedWorker::new(self, state, index);
         #[cfg(test)]
-        if self.panic_after_worker_reservation.swap(false, Ordering::AcqRel) {
+        if self.panic_after_worker_reservation.fetch_clear() {
             panic!("injected panic after worker reservation");
         }
         reservation
@@ -708,16 +719,20 @@ impl ThreadPoolInner {
     ///
     /// Returns [`SubmissionError::WorkerSpawnFailed`] if
     /// [`thread::Builder::spawn`] fails.
-    fn spawn_reserved_worker_locked(self: &Arc<Self>, mut worker: ReservedWorker<'_>) -> Result<(), SubmissionError> {
+    fn spawn_reserved_worker_locked(
+        self: &Arc<Self>,
+        mut worker: ReservedWorker<'_>,
+    ) -> Result<(), SubmissionError> {
         #[cfg(test)]
-        if self.fail_next_worker_spawn.swap(false, Ordering::AcqRel) {
+        if self.fail_next_worker_spawn.fetch_clear() {
             return Err(SubmissionError::WorkerSpawnFailed {
                 source: Arc::new(std::io::Error::other("injected worker spawn failure")),
             });
         }
         let index = worker.index;
         let worker_inner = Arc::clone(self);
-        let mut builder = thread::Builder::new().name(format!("{}-{index}", self.thread_name_prefix));
+        let mut builder =
+            thread::Builder::new().name(format!("{}-{index}", self.thread_name_prefix));
         if let Some(stack_size) = self.stack_size {
             builder = builder.stack_size(stack_size);
         }
@@ -744,7 +759,7 @@ impl ThreadPoolInner {
             .global_queue
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.stop_now.load(Ordering::Acquire) {
+        if self.stop_now.load() {
             return None;
         }
         let entry = queue.pop_front()?;
@@ -757,12 +772,12 @@ impl ThreadPoolInner {
 
     /// Marks a worker as idle in lock-free wake-up state.
     pub(crate) fn mark_worker_idle(&self) {
-        self.idle_worker_count.fetch_add(1, Ordering::AcqRel);
+        self.idle_worker_count.rmw(RmwOrder::AcqRel).fetch_inc();
     }
 
     /// Marks a worker as no longer idle and consumes one pending wake token.
     pub(crate) fn unmark_worker_idle(&self) {
-        let previous = self.idle_worker_count.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.idle_worker_count.rmw(RmwOrder::AcqRel).fetch_dec();
         debug_assert!(previous > 0, "thread pool idle worker counter underflow");
         self.consume_pending_worker_wake();
     }
@@ -775,16 +790,15 @@ impl ThreadPoolInner {
     /// broadcast is needed because lifecycle waiters share the monitor; a
     /// single notification could select a waiter whose predicate remains false.
     fn wake_one_idle_worker(&self) {
-        let idle_workers = self.idle_worker_count.load(Ordering::Acquire);
+        let idle_workers = self.idle_worker_count.load();
         if idle_workers == 0 {
             return;
         }
-        let requested = self
+        if self
             .pending_worker_wakes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |pending_wakes| {
-                (pending_wakes < idle_workers).then_some(pending_wakes + 1)
-            });
-        if requested.is_ok() {
+            .try_fetch_inc_up_to(idle_workers)
+            .is_ok()
+        {
             // Workers and lifecycle waiters share this monitor; a single wake
             // could select an older waiter whose predicate remains false.
             self.lock_state().notify_all();
@@ -798,14 +812,12 @@ impl ThreadPoolInner {
     /// `true` when a worker should retry taking work instead of parking.
     #[must_use]
     pub(crate) fn has_pending_worker_wake(&self) -> bool {
-        self.pending_worker_wakes.load(Ordering::Acquire) > 0
+        self.pending_worker_wakes.load() > 0
     }
 
     /// Consumes one pending idle-worker wakeup if one exists.
     fn consume_pending_worker_wake(&self) {
-        let _ = self
-            .pending_worker_wakes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| current.checked_sub(1));
+        let _ = self.pending_worker_wakes.try_fetch_dec();
     }
 
     /// Opens cancellation accounting for one queued job.
@@ -874,10 +886,10 @@ impl ThreadPoolInner {
         self.accounting.close_admission();
         #[cfg(feature = "async-wait")]
         self.notify_capacity_changed();
-        self.stop_now.store(true, Ordering::Release);
+        self.stop_now.store(true);
         let (jobs, queued, running) = {
             let mut state = self.lock_state();
-            self.stop_now.store(true, Ordering::Release);
+            self.stop_now.store(true);
             if matches!(
                 state.lifecycle,
                 ExecutorServiceLifecycle::Running | ExecutorServiceLifecycle::ShuttingDown
@@ -885,11 +897,11 @@ impl ThreadPoolInner {
                 state.lifecycle = ExecutorServiceLifecycle::Stopping;
             }
             if self.inflight_count() > 0 {
-                self.submit_waiter_count.fetch_add(1, Ordering::AcqRel);
+                self.submit_waiter_count.rmw(RmwOrder::AcqRel).fetch_inc();
                 while self.inflight_count() > 0 {
                     state.wait();
                 }
-                let previous = self.submit_waiter_count.fetch_sub(1, Ordering::AcqRel);
+                let previous = self.submit_waiter_count.rmw(RmwOrder::AcqRel).fetch_dec();
                 debug_assert!(previous > 0, "thread pool submit waiter counter underflow");
             }
             let running = self.running_count();
@@ -985,11 +997,10 @@ impl ThreadPoolInner {
             if remaining.is_zero() {
                 return self.is_terminated();
             }
-            match self
-                .state_monitor
-                .wait_until_ready_with_total_timeout(remaining.min(Duration::from_secs(3600)), |state| {
-                    self.is_terminated_locked(state)
-                }) {
+            match self.state_monitor.wait_until_ready_with_total_timeout(
+                remaining.min(Duration::from_secs(3600)),
+                |state| self.is_terminated_locked(state),
+            ) {
                 Ok(result) if result.is_ready() => return true,
                 Ok(_) => {}
                 Err(_) => return self.is_terminated(),
@@ -1002,7 +1013,7 @@ impl ThreadPoolInner {
     /// This method waits for queued and running tasks to drain, but it does not
     /// request shutdown and does not wait for worker threads to exit.
     pub(crate) fn wait_until_idle(&self) {
-        self.idle_waiter_count.fetch_add(1, Ordering::AcqRel);
+        self.idle_waiter_count.rmw(RmwOrder::AcqRel).fetch_inc();
         let mut state = self.lock_state();
         while !self.is_idle_snapshot() {
             #[cfg(test)]
@@ -1010,7 +1021,7 @@ impl ThreadPoolInner {
                 .pause(crate::tests::notification_control::Phase::IdleWaitBoundary);
             state.wait();
         }
-        let previous = self.idle_waiter_count.fetch_sub(1, Ordering::AcqRel);
+        let previous = self.idle_waiter_count.rmw(RmwOrder::AcqRel).fetch_dec();
         debug_assert!(previous > 0, "thread pool idle waiter counter underflow");
     }
 
@@ -1140,7 +1151,10 @@ impl ThreadPoolInner {
     ///
     /// Returns [`ExecutorServiceBuilderError::ZeroKeepAlive`] when the duration
     /// is zero.
-    pub(crate) fn set_keep_alive(&self, keep_alive: Duration) -> Result<(), ExecutorServiceBuilderError> {
+    pub(crate) fn set_keep_alive(
+        &self,
+        keep_alive: Duration,
+    ) -> Result<(), ExecutorServiceBuilderError> {
         if keep_alive.is_zero() {
             return Err(ExecutorServiceBuilderError::ZeroKeepAlive);
         }
@@ -1246,7 +1260,7 @@ impl ThreadPoolInner {
             .live_workers
             .checked_sub(1)
             .expect("thread pool live worker counter underflow");
-        let previous = self.live_worker_count.fetch_sub(1, Ordering::Release);
+        let previous = self.live_worker_count.rmw(RmwOrder::Release).fetch_dec();
         debug_assert!(previous > 0, "thread pool live worker counter underflow");
         self.notify_if_terminated(state);
     }
@@ -1254,10 +1268,10 @@ impl ThreadPoolInner {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
+    use qubit_atomic::RmwOrder;
     use std::sync::mpsc;
+    use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
     use std::time::Instant;
@@ -1265,13 +1279,13 @@ mod tests {
     use qubit_executor::service::ExecutorServiceLifecycle;
     use qubit_executor::service::SubmissionError;
 
+    use super::internal::AcceptedJobGuard;
     use super::ThreadPoolConfig;
     use super::ThreadPoolHooks;
     use super::ThreadPoolInner;
-    use super::internal::AcceptedJobGuard;
+    use crate::pool_job::QueuedJobState;
     use crate::PoolJob;
     use crate::PoolJobSubmissionError;
-    use crate::pool_job::QueuedJobState;
 
     #[test]
     fn test_acceptance_guard_unwind_releases_slot_and_rejects_entry() {
@@ -1289,7 +1303,10 @@ mod tests {
         ));
         assert!(inner.reserve_queue_slot());
         let entry = Arc::new(crate::pool_job::QueuedJob::prepared(&inner));
-        crate::pool_job::begin_acceptance(&mut entry.lock(), crate::internal::sync::current_thread_id());
+        crate::pool_job::begin_acceptance(
+            &mut entry.lock(),
+            crate::internal::sync::current_thread_id(),
+        );
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe({
             let inner = Arc::clone(&inner);
             let entry = Arc::clone(&entry);
@@ -1301,7 +1318,10 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(inner.queued_count(), 0);
         assert!(matches!(*entry.lock(), QueuedJobState::Rejected));
-        assert!(inner.reserve_queue_slot(), "unwound transaction must release its slot");
+        assert!(
+            inner.reserve_queue_slot(),
+            "unwound transaction must release its slot"
+        );
         inner.release_queue_slot();
         inner.shutdown();
         assert!(inner.wait_for_termination_timeout(Duration::from_secs(2)));
@@ -1309,10 +1329,10 @@ mod tests {
 
     #[test]
     fn test_recoverable_worker_spawn_failure_returns_callable_and_rolls_back_reservation() {
-        struct Capture(Arc<AtomicUsize>);
+        struct Capture(Arc<Atomic<usize>>);
         impl Drop for Capture {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_inc();
             }
         }
 
@@ -1328,8 +1348,8 @@ mod tests {
             },
             ThreadPoolHooks::default(),
         ));
-        inner.fail_next_worker_spawn.store(true, Ordering::Release);
-        let drops = Arc::new(AtomicUsize::new(0));
+        inner.fail_next_worker_spawn.store(true);
+        let drops = Arc::new(Atomic::new(0));
         let capture = Capture(Arc::clone(&drops));
         let rejected = match inner.try_submit_callable(move || {
             let _capture = &capture;
@@ -1338,11 +1358,14 @@ mod tests {
             Ok(_) => panic!("injected worker spawn failure should reject"),
             Err(rejected) => rejected,
         };
-        assert!(matches!(rejected.reason(), SubmissionError::WorkerSpawnFailed { .. }));
-        assert_eq!(0, drops.load(Ordering::SeqCst));
+        assert!(matches!(
+            rejected.reason(),
+            SubmissionError::WorkerSpawnFailed { .. }
+        ));
+        assert_eq!(0, drops.load_seq_cst());
         let (_, callable) = rejected.into_parts();
         drop(callable);
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
         assert_eq!(0, inner.read_state(|state| state.live_workers));
         assert_eq!(0, inner.queued_count());
         assert!(
@@ -1456,8 +1479,12 @@ mod tests {
             Box::new(|| {}),
             Box::new(|| panic!("cancelled job must not run")),
             Box::new(move || {
-                cancel_started_tx.send(()).expect("cancellation should start");
-                release_cancel_rx.recv().expect("cancellation should be released");
+                cancel_started_tx
+                    .send(())
+                    .expect("cancellation should start");
+                release_cancel_rx
+                    .recv()
+                    .expect("cancellation should be released");
             }),
         );
         inner.submit(job).expect("ticketed job should be accepted");
@@ -1468,13 +1495,13 @@ mod tests {
         let stop_inner = Arc::clone(&inner);
         let stop_thread = thread::spawn(move || stop_inner.stop());
         let deadline = Instant::now() + Duration::from_secs(2);
-        while (!inner.stop_now.load(Ordering::Acquire) || inner.submit_waiter_count.load(Ordering::Acquire) == 0)
+        while (!inner.stop_now.load() || inner.submit_waiter_count.load() == 0)
             && Instant::now() < deadline
         {
             thread::yield_now();
         }
         assert!(
-            inner.stop_now.load(Ordering::Acquire) && inner.submit_waiter_count.load(Ordering::Acquire) > 0,
+            inner.stop_now.load() && inner.submit_waiter_count.load() > 0,
             "stop should wait after publishing its stop request",
         );
 
@@ -1492,9 +1519,15 @@ mod tests {
         assert_eq!(report.cancelled, 0);
         assert_eq!(report.running, 1);
 
-        release_cancel_tx.send(()).expect("cancellation should be released");
-        assert!(cancel_thread.join().expect("ticket cancellation should finish"));
-        release_worker_tx.send(()).expect("worker should be released");
+        release_cancel_tx
+            .send(())
+            .expect("cancellation should be released");
+        assert!(cancel_thread
+            .join()
+            .expect("ticket cancellation should finish"));
+        release_worker_tx
+            .send(())
+            .expect("worker should be released");
         assert!(inner.wait_for_termination_timeout(Duration::from_secs(2)));
     }
 
@@ -1511,7 +1544,10 @@ mod tests {
             if requested {
                 return;
             }
-            assert!(Instant::now() < deadline, "cancellation reservation was not observed");
+            assert!(
+                Instant::now() < deadline,
+                "cancellation reservation was not observed"
+            );
             thread::yield_now();
         }
     }
@@ -1546,21 +1582,30 @@ mod tests {
         let entry = Arc::clone(&ticket.entry);
         let submit_inner = Arc::clone(&inner);
         let (submit_tx, submit_rx) = mpsc::channel();
-        let submit = thread::spawn(move || submit_tx.send(submit_inner.submit(job)).expect("submit result"));
+        let submit = thread::spawn(move || {
+            submit_tx
+                .send(submit_inner.submit(job))
+                .expect("submit result")
+        });
         accept_started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("accept entered");
         let first_ticket = ticket.clone();
         let (first_tx, first_rx) = mpsc::channel();
-        let first = thread::spawn(move || first_tx.send(first_ticket.cancel_queued()).expect("first result"));
+        let first = thread::spawn(move || {
+            first_tx
+                .send(first_ticket.cancel_queued())
+                .expect("first result")
+        });
         wait_for_cancel_reservation(&entry);
-        assert!(!ticket.cancel_queued(), "duplicate cancellation must lose immediately");
-        release_accept_tx.send(()).expect("release accept");
         assert!(
-            first_rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("first cancellation result")
+            !ticket.cancel_queued(),
+            "duplicate cancellation must lose immediately"
         );
+        release_accept_tx.send(()).expect("release accept");
+        assert!(first_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first cancellation result"));
         submit_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("submit finishes")
@@ -1608,23 +1653,34 @@ mod tests {
         let entry = Arc::clone(&ticket.entry);
         let submit_inner = Arc::clone(&inner);
         let (submit_tx, submit_rx) = mpsc::channel();
-        let submit = thread::spawn(move || submit_tx.send(submit_inner.submit(job)).expect("submit result"));
+        let submit = thread::spawn(move || {
+            submit_tx
+                .send(submit_inner.submit(job))
+                .expect("submit result")
+        });
         accept_started_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("accept entered");
         let (cancel_tx, cancel_rx) = mpsc::channel();
         let cancel_ticket = ticket.clone();
-        let cancel = thread::spawn(move || cancel_tx.send(cancel_ticket.cancel_queued()).expect("cancel result"));
+        let cancel = thread::spawn(move || {
+            cancel_tx
+                .send(cancel_ticket.cancel_queued())
+                .expect("cancel result")
+        });
         wait_for_cancel_reservation(&entry);
-        assert!(!ticket.cancel_queued(), "duplicate cancellation must lose immediately");
-        release_accept_tx.send(()).expect("release accept");
         assert!(
-            !cancel_rx
-                .recv_timeout(Duration::from_secs(2))
-                .expect("cancellation result")
+            !ticket.cancel_queued(),
+            "duplicate cancellation must lose immediately"
         );
+        release_accept_tx.send(()).expect("release accept");
+        assert!(!cancel_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("cancellation result"));
         assert_eq!(
-            submit_rx.recv_timeout(Duration::from_secs(2)).expect("submit finishes"),
+            submit_rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("submit finishes"),
             Err(PoolJobSubmissionError::AcceptancePanicked)
         );
         submit.join().expect("submit thread joins");
@@ -1699,7 +1755,9 @@ mod tests {
         let lock_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(lock_inner.lock_state());
-            lock_done_tx.send(()).expect("lock handshake should complete");
+            lock_done_tx
+                .send(())
+                .expect("lock handshake should complete");
         }));
         lock_done_rx
             .recv_timeout(Duration::from_secs(2))
@@ -1716,11 +1774,11 @@ mod tests {
             .expect("second dynamic worker should spawn");
         drop(state);
         let idle_deadline = Instant::now() + Duration::from_secs(2);
-        while inner.idle_worker_count.load(Ordering::Acquire) != 2 && Instant::now() < idle_deadline {
+        while inner.idle_worker_count.load() != 2 && Instant::now() < idle_deadline {
             thread::yield_now();
         }
         assert_eq!(
-            inner.idle_worker_count.load(Ordering::Acquire),
+            inner.idle_worker_count.load(),
             2,
             "both workers should reach idle wait"
         );
@@ -1728,7 +1786,9 @@ mod tests {
         let worker_lock_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(worker_lock_inner.lock_state());
-            worker_lock_tx.send(()).expect("worker lock handshake should complete");
+            worker_lock_tx
+                .send(())
+                .expect("worker lock handshake should complete");
         }));
         worker_lock_rx
             .recv_timeout(Duration::from_secs(2))
@@ -1737,7 +1797,7 @@ mod tests {
         let (task_tx, task_rx) = mpsc::channel();
         let (task_release_tx, task_release_rx) = mpsc::channel();
         cleanup.release_on_cleanup(task_release_tx.clone());
-        let task_count = Arc::new(AtomicUsize::new(0));
+        let task_count = Arc::new(Atomic::<usize>::new(0));
         let task_count_for_job = Arc::clone(&task_count);
         let (accepted_tx, accepted_rx) = mpsc::channel();
         let (accept_release_tx, accept_release_rx) = mpsc::channel();
@@ -1750,7 +1810,7 @@ mod tests {
                     .expect("acceptance callback should be released");
             }),
             Box::new(move || {
-                task_count_for_job.fetch_add(1, Ordering::AcqRel);
+                task_count_for_job.rmw(RmwOrder::AcqRel).fetch_inc();
                 task_tx.send(()).expect("task should report execution");
                 task_release_rx
                     .recv()
@@ -1773,11 +1833,11 @@ mod tests {
             .send(())
             .expect("acceptance callback should be released after locking the monitor");
         let token_deadline = Instant::now() + Duration::from_secs(2);
-        while inner.pending_worker_wakes.load(Ordering::Acquire) != 1 && Instant::now() < token_deadline {
+        while inner.pending_worker_wakes.load() != 1 && Instant::now() < token_deadline {
             thread::yield_now();
         }
         assert_eq!(
-            inner.pending_worker_wakes.load(Ordering::Acquire),
+            inner.pending_worker_wakes.load(),
             1,
             "one queued task should publish exactly one worker wake token"
         );
@@ -1793,8 +1853,8 @@ mod tests {
             inner.read_state(|state| {
                 (
                     state.idle_workers,
-                    inner.idle_worker_count.load(Ordering::Acquire),
-                    inner.pending_worker_wakes.load(Ordering::Acquire),
+                    inner.idle_worker_count.load(),
+                    inner.pending_worker_wakes.load(),
                 )
             })
         };
@@ -1802,7 +1862,11 @@ mod tests {
         while spare_worker_snapshot() != (1, 1, 0) && Instant::now() < spare_idle_deadline {
             thread::yield_now();
         }
-        assert_eq!(spare_worker_snapshot(), (1, 1, 0), "spare worker should be idle again");
+        assert_eq!(
+            spare_worker_snapshot(),
+            (1, 1, 0),
+            "spare worker should be idle again"
+        );
         let (spare_reparked_tx, spare_reparked_rx) = mpsc::channel();
         let spare_reparked_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
@@ -1821,8 +1885,8 @@ mod tests {
             inner.read_state(|state| {
                 (
                     state.idle_workers,
-                    inner.idle_worker_count.load(Ordering::Acquire),
-                    inner.pending_worker_wakes.load(Ordering::Acquire),
+                    inner.idle_worker_count.load(),
+                    inner.pending_worker_wakes.load(),
                 )
             })
         };
@@ -1830,21 +1894,23 @@ mod tests {
         while both_workers_snapshot() != (2, 2, 0) && Instant::now() < idle_deadline {
             thread::yield_now();
         }
-        assert_eq!(both_workers_snapshot(), (2, 2, 0), "both workers should be idle again");
+        assert_eq!(
+            both_workers_snapshot(),
+            (2, 2, 0),
+            "both workers should be idle again"
+        );
         let (reparked_tx, reparked_rx) = mpsc::channel();
         let reparked_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
             drop(reparked_inner.lock_state());
-            reparked_tx.send(()).expect("repark handshake should complete");
+            reparked_tx
+                .send(())
+                .expect("repark handshake should complete");
         }));
         reparked_rx
             .recv_timeout(Duration::from_secs(2))
             .expect("both workers should recheck the queue and return to waiting");
-        assert_eq!(
-            task_count.load(Ordering::Acquire),
-            1,
-            "the task should execute exactly once"
-        );
+        assert_eq!(task_count.load(), 1, "the task should execute exactly once");
         assert!(
             task_rx.try_recv().is_err(),
             "no duplicate task execution should be reported"
@@ -1877,17 +1943,24 @@ mod tests {
             },
             ThreadPoolHooks::default(),
         ));
-        inner.panic_after_worker_reservation.store(true, Ordering::Release);
+        inner.panic_after_worker_reservation.store(true);
 
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut state = inner.lock_state();
             let _reservation = inner.reserve_worker_locked(&mut state);
         }));
 
-        assert!(result.is_err(), "test injection should unwind after reserving");
-        assert_eq!(inner.live_worker_count.load(Ordering::Acquire), 0);
+        assert!(
+            result.is_err(),
+            "test injection should unwind after reserving"
+        );
+        assert_eq!(inner.live_worker_count.load(), 0);
         assert_eq!(inner.read_state(|state| state.live_workers), 0);
-        assert_eq!(inner.queued_count(), 0, "reservation must not leak a queue slot");
+        assert_eq!(
+            inner.queued_count(),
+            0,
+            "reservation must not leak a queue slot"
+        );
         inner.shutdown();
         assert!(inner.wait_for_termination_timeout(Duration::from_secs(2)));
     }
