@@ -13,9 +13,9 @@ use qubit_executor::service::ExecutorServiceLifecycle;
 use super::fixed_thread_pool_inner::FixedThreadPoolInner;
 use super::fixed_thread_pool_state::FixedThreadPoolState;
 use super::fixed_worker_runtime::FixedWorkerRuntime;
+use crate::internal::contain_panic;
 use crate::PoolJob;
 use crate::ThreadPoolHooks;
-use crate::internal::contain_panic;
 
 /// Number of short queue probes before a fixed worker parks.
 const IDLE_SPIN_LIMIT: usize = 256;
@@ -214,10 +214,9 @@ fn worker_exited(inner: &FixedThreadPoolInner, _worker_index: usize) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::sync::mpsc;
+    use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
     use std::time::Instant;
@@ -237,12 +236,12 @@ mod tests {
     }
 
     fn assert_worker_survives_cancel_capture_drop_panic(task_hooks: bool) {
-        let worker_stops = Arc::new(AtomicUsize::new(0));
-        let task_hook_calls = Arc::new(AtomicUsize::new(0));
+        let worker_stops = Arc::new(Atomic::<usize>::new(0));
+        let task_hook_calls = Arc::new(Atomic::<usize>::new(0));
         let mut hooks = ThreadPoolHooks::new().after_worker_stop({
             let worker_stops = Arc::clone(&worker_stops);
             move |_| {
-                worker_stops.fetch_add(1, Ordering::Relaxed);
+                worker_stops.fetch_inc();
             }
         });
         if task_hooks {
@@ -250,13 +249,13 @@ mod tests {
                 .before_task({
                     let task_hook_calls = Arc::clone(&task_hook_calls);
                     move |_| {
-                        task_hook_calls.fetch_add(1, Ordering::Relaxed);
+                        task_hook_calls.fetch_inc();
                     }
                 })
                 .after_task({
                     let task_hook_calls = Arc::clone(&task_hook_calls);
                     move |_| {
-                        task_hook_calls.fetch_add(1, Ordering::Relaxed);
+                        task_hook_calls.fetch_inc();
                     }
                 });
         }
@@ -264,7 +263,8 @@ mod tests {
         let inner = Arc::new(FixedThreadPoolInner::with_hooks(1, None, hooks));
         inner.reserve_worker_slot();
         let worker_inner = Arc::clone(&inner);
-        let worker = thread::spawn(move || FixedWorker::run(worker_inner, FixedWorkerRuntime::new(0)));
+        let worker =
+            thread::spawn(move || FixedWorker::run(worker_inner, FixedWorkerRuntime::new(0)));
 
         let first_job = PoolJob::new(
             Box::new(|| {}),
@@ -273,12 +273,18 @@ mod tests {
                 move || drop(capture)
             }),
         );
-        inner.submit(first_job).expect("first job should be accepted");
+        inner
+            .submit(first_job)
+            .expect("first job should be accepted");
 
         let (second_done_tx, second_done_rx) = mpsc::channel();
         inner
             .submit(PoolJob::new(
-                Box::new(move || second_done_tx.send(()).expect("test should receive second job")),
+                Box::new(move || {
+                    second_done_tx
+                        .send(())
+                        .expect("test should receive second job")
+                }),
                 Box::new(|| {}),
             ))
             .expect("second job should be accepted");
@@ -308,8 +314,8 @@ mod tests {
         inner.shutdown();
         assert!(inner.wait_for_termination_timeout(Duration::from_secs(2)));
         worker.join().expect("fixed worker should exit normally");
-        assert_eq!(worker_stops.load(Ordering::Relaxed), 1);
-        assert_eq!(task_hook_calls.load(Ordering::Relaxed), usize::from(task_hooks) * 4);
+        assert_eq!(worker_stops.load_relaxed(), 1);
+        assert_eq!(task_hook_calls.load_relaxed(), usize::from(task_hooks) * 4);
     }
 
     #[test]
