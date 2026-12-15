@@ -117,12 +117,11 @@ fn test_finish_rejects_cancelling_task_underflow() {
 #[cfg(all(loom, feature = "loom-model"))]
 mod loom_tests {
     use std::sync::Arc as StdArc;
-    use std::sync::atomic::AtomicUsize as StdAtomicUsize;
-    use std::sync::atomic::Ordering as StdOrdering;
 
     use loom::model;
     use loom::sync::Arc;
     use loom::thread;
+    use qubit_atomic::Atomic;
 
     use crate::internal::PoolAccounting;
 
@@ -133,8 +132,8 @@ mod loom_tests {
     fn test_loom_cancellation_retains_slot_until_finished() {
         // These counters observe completed branches across model executions;
         // they never synchronize modeled threads or influence their decisions.
-        let accepted = StdArc::new(StdAtomicUsize::new(0));
-        let rejected = StdArc::new(StdAtomicUsize::new(0));
+        let accepted = StdArc::new(Atomic::<usize>::new(0));
+        let rejected = StdArc::new(Atomic::<usize>::new(0));
         let accepted_witness = StdArc::clone(&accepted);
         let rejected_witness = StdArc::clone(&rejected);
         model(move || {
@@ -156,10 +155,10 @@ mod loom_tests {
                     let snapshot = competing_accounting.snapshot();
                     assert_eq!(snapshot.cancelled_tasks, 1);
                     assert_eq!(snapshot.cancelling_tasks, 0);
-                    accepted_witness.fetch_add(1, StdOrdering::Relaxed);
+                    accepted_witness.fetch_inc();
                     competing_accounting.rollback_reserved_slot();
                 } else {
-                    rejected_witness.fetch_add(1, StdOrdering::Relaxed);
+                    rejected_witness.fetch_inc();
                 }
             });
             cancellation.join().expect("cancellation should finish");
@@ -171,8 +170,8 @@ mod loom_tests {
             assert_eq!(snapshot.cancelling_tasks, 0);
             assert!(accounting.is_idle());
         });
-        let accepted = accepted.load(StdOrdering::Relaxed);
-        let rejected = rejected.load(StdOrdering::Relaxed);
+        let accepted = accepted.load_relaxed();
+        let rejected = rejected.load_relaxed();
         assert!(
             accepted > 0,
             "model must explore successful reservation after cancellation"
