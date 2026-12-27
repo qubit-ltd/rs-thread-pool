@@ -1,6 +1,6 @@
 [package]
 name = "qubit-thread-pool"
-version = "0.12.6"
+version = "0.12.7"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
@@ -44,10 +44,10 @@ qubit-atomic-loom = { version = "^0.19", optional = true }
 thiserror = "^2.0"
 tokio = { version = "^1.54", features = ["sync"], optional = true }
 
-qubit-argument = "^0.4"
+qubit-argument = "^0.5"
 qubit-executor = { version = "^0.9" }
-qubit-function = "^0.18"
-qubit-lock = { default-features = false, features = ["monitor", "parking-lot"], version = "^0.14" }
+qubit-function = "^0.19"
+qubit-lock = { default-features = false, features = ["monitor", "parking-lot"], version = "^0.15" }
 
 [dev-dependencies]
 criterion = "^0.8"
@@ -68,4 +68,3 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)", "cfg(loom)"] }
 name = "thread_pool_bench"
 harness = false
 
-[workspace]
