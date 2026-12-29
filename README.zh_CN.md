@@ -13,7 +13,7 @@ Qubit Thread Pool 用 OS 线程执行同步 Rust 任务，支持有界接纳、�
 
 ```toml
 [dependencies]
-qubit-thread-pool = "0.12"
+qubit-thread-pool = "^0.13"
 qubit-executor = "0.9"
 ```
 
@@ -21,7 +21,7 @@ qubit-executor = "0.9"
 `async-wait` feature：
 
 ```toml
-qubit-thread-pool = { version = "0.12.1", features = ["async-wait"] }
+qubit-thread-pool = { version = "^0.13", features = ["async-wait"] }
 ```
 
 [异步等待指南](doc/user_guide.zh_CN.md#async-shutdown-and-capacity-retries)

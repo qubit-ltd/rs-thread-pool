@@ -15,7 +15,7 @@ blocking work away from request threads without adding an async runtime.
 
 ```toml
 [dependencies]
-qubit-thread-pool = "0.12"
+qubit-thread-pool = "^0.13"
 qubit-executor = "0.9"
 ```
 
@@ -23,7 +23,7 @@ For Tokio code that awaits pool lifecycle or capacity changes, enable the
 `async-wait` feature:
 
 ```toml
-qubit-thread-pool = { version = "0.12.1", features = ["async-wait"] }
+qubit-thread-pool = { version = "^0.13", features = ["async-wait"] }
 ```
 
 See the [async-wait guide](doc/user_guide.md#async-shutdown-and-capacity-retries)

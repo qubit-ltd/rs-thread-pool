@@ -1,6 +1,6 @@
 # Qubit Thread Pool User Guide
 
-[中文版](user_guide.zh_CN.md) · Applies to `qubit-thread-pool` 0.12.1 and Rust 1.94 or later.
+[中文版](user_guide.zh_CN.md) · Applies to `qubit-thread-pool` ^0.13 and Rust 1.94 or later.
 
 ## Purpose and Audience
 
@@ -39,7 +39,7 @@ Add the crate with the version selected for your project:
 
 ```toml
 [dependencies]
-qubit-thread-pool = { version = "0.12.1", features = ["async-wait"] }
+qubit-thread-pool = { version = "^0.13", features = ["async-wait"] }
 qubit-executor = "0.9"
 tokio = { version = "1.53", features = ["macros", "rt-multi-thread"] }
 ```
