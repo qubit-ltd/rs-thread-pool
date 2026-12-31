@@ -37,8 +37,8 @@
 //! }
 //! ```
 //!
-//! Further guidance: [English user guide](https://docs.rs/crate/qubit-thread-pool/0.13.0/source/doc/user_guide.md) ·
-//! [中文用户指南](https://docs.rs/crate/qubit-thread-pool/0.13.0/source/doc/user_guide.zh_CN.md)
+//! Further guidance: [English user guide](https://docs.rs/crate/qubit-thread-pool/0.14.0/source/doc/user_guide.md) ·
+//! [中文用户指南](https://docs.rs/crate/qubit-thread-pool/0.14.0/source/doc/user_guide.zh_CN.md)
 
 use qubit_executor::service::ExecutorServiceBuilderError;
 
