@@ -1776,7 +1776,7 @@ mod tests {
         task_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("broadcast should wake a worker to run the task");
-        let spare_worker_snapshot = || {
+        let idle_snapshot = || {
             inner.read_state(|state| {
                 (
                     state.idle_workers,
@@ -1785,11 +1785,15 @@ mod tests {
                 )
             })
         };
+        // Workers can wake again between reads. Assert the snapshot that ended
+        // each polling loop.
         let spare_idle_deadline = Instant::now() + Duration::from_secs(2);
-        while spare_worker_snapshot() != (1, 1, 0) && Instant::now() < spare_idle_deadline {
+        let mut spare_idle = idle_snapshot();
+        while spare_idle != (1, 1, 0) && Instant::now() < spare_idle_deadline {
             thread::yield_now();
+            spare_idle = idle_snapshot();
         }
-        assert_eq!(spare_worker_snapshot(), (1, 1, 0), "spare worker should be idle again");
+        assert_eq!(spare_idle, (1, 1, 0), "spare worker should be idle again");
         let (spare_reparked_tx, spare_reparked_rx) = mpsc::channel();
         let spare_reparked_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
@@ -1804,20 +1808,13 @@ mod tests {
         task_release_tx
             .send(())
             .expect("running task should be released after the spare worker reparks");
-        let both_workers_snapshot = || {
-            inner.read_state(|state| {
-                (
-                    state.idle_workers,
-                    inner.idle_worker_count.load(),
-                    inner.pending_worker_wakes.load(),
-                )
-            })
-        };
         let idle_deadline = Instant::now() + Duration::from_secs(2);
-        while both_workers_snapshot() != (2, 2, 0) && Instant::now() < idle_deadline {
+        let mut all_idle = idle_snapshot();
+        while all_idle != (2, 2, 0) && Instant::now() < idle_deadline {
             thread::yield_now();
+            all_idle = idle_snapshot();
         }
-        assert_eq!(both_workers_snapshot(), (2, 2, 0), "both workers should be idle again");
+        assert_eq!(all_idle, (2, 2, 0), "both workers should be idle again");
         let (reparked_tx, reparked_rx) = mpsc::channel();
         let reparked_inner = Arc::clone(&inner);
         cleanup.track(thread::spawn(move || {
