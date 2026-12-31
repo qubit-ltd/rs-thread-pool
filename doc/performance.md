@@ -1,6 +1,6 @@
 # Qubit Thread Pool Performance
 
-[中文版](performance.zh_CN.md) · Current benchmark instructions apply to version ^0.13; recorded measurements retain their original source baselines.
+[中文版](performance.zh_CN.md) · Current benchmark instructions apply to version ^0.14; recorded measurements retain their original source baselines.
 
 ## Current benchmark groups
 
@@ -242,7 +242,7 @@ historical `test-data` datasets.
 
 The tables below were preserved from the README: **historical observations,
 not a performance promise for 0.10.0 or a performance guarantee for current
-version ^0.13**. The recorded environment was an Apple
+version ^0.14**. The recorded environment was an Apple
 M3 Max with 16 hardware threads and Rust 1.94.1. The historical command was
 `cargo bench --bench thread_pool_bench -- thread_pool_submit_modes`.
 That group is no longer registered by the current benchmark.

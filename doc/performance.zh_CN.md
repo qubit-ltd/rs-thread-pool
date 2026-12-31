@@ -1,6 +1,6 @@
 # Qubit Thread Pool 性能说明
 
-[English](performance.md) · 当前基准操作说明适用于 ^0.13；已有测量结果保留各自的原始源码基线。
+[English](performance.md) · 当前基准操作说明适用于 ^0.14；已有测量结果保留各自的原始源码基线。
 
 ## 当前 benchmark 分组
 
@@ -167,7 +167,7 @@ submit/consume 对照也超过允许的 5% 退化线。因此已移除该候选�
 
 ## 历史观测：2026-05-11
 
-以下表格从 README 保留迁入，属于**历史观测，不是 0.10.0 的性能承诺，也不构成当前 ^0.13 版本的性能保证**。记录环境为 Apple M3 Max、16 个硬件线程、Rust 1.94.1，历史执行命令为
+以下表格从 README 保留迁入，属于**历史观测，不是 0.10.0 的性能承诺，也不构成当前 ^0.14 版本的性能保证**。记录环境为 Apple M3 Max、16 个硬件线程、Rust 1.94.1，历史执行命令为
 `cargo bench --bench thread_pool_bench -- thread_pool_submit_modes`。
 当前 benchmark 已不再注册这个分组。
 

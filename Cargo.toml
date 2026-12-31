@@ -1,6 +1,6 @@
 [package]
 name = "qubit-thread-pool"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
@@ -45,9 +45,9 @@ tokio = { version = "^1.54", features = ["sync"], optional = true }
 qubit-argument = "^0.5"
 qubit-atomic = "^0.19"
 qubit-atomic-loom = { version = "^0.19", optional = true }
-qubit-executor = { version = "^0.10" }
+qubit-executor = { version = "^0.11" }
 qubit-function = "^0.19"
-qubit-lock = { default-features = false, features = ["monitor", "parking-lot"], version = "^0.15" }
+qubit-lock = { default-features = false, features = ["monitor", "parking-lot"], version = "^0.16" }
 
 [dev-dependencies]
 criterion = "^0.8"
